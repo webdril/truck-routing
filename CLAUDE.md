@@ -21,8 +21,8 @@ Scoring: 40% routes, weather, risk and recommendation logic. 40% UI, map and hea
 | Frontend | React, TypeScript, Vite, Material UI, TanStack Query | The job posting asks for Material UI |
 | Map | MapLibre GL JS | WebGL, no token needed for the library |
 | Base map | OpenFreeMap `https://tiles.openfreemap.org/styles/positron` (verified: no key, 200 OK) | Muted style, so risk colors stand out |
-| Backend | Django, Django REST Framework, httpx | Required by the brief and posting |
-| Cache | Redis through Django's cache framework; local memory in dev | Weather and route reuse |
+| Backend | Django, Django REST Framework, httpx; gunicorn, one worker with 8 threads | Required by the brief and posting |
+| Cache | Django's local-memory cache, in dev and production. It works only because there is one gunicorn worker; **do not add workers without moving to Redis** | Weather and route reuse |
 | Routing, geocoding | HERE Routing v8 (`transportMode=truck`), HERE Geocoding/Autosuggest | Truck routing, weight input, alternatives |
 | Weather | Open-Meteo forecast API | Hourly, many coordinates per request |
 
@@ -153,8 +153,19 @@ Open-Meteo's free tier allows under 600 calls a minute, 5,000 an hour and 10,000
 - Log location counts per analysis. A cross-country trip at 10 miles can need more than 800 points before deduplication, so test that case.
 - Show the Open-Meteo attribution.
 
+## Deployment
+
+- Host: an Azure Ubuntu 24.04 VM (x86_64, 8 GB) at `emeka-truck-routing.southafricanorth.cloudapp.azure.com`, using Docker Compose. Steps are in `docs/deploy.md`.
+- One multi-stage `Dockerfile`: Vite builds React, then Django serves the API and the build (WhiteNoise) under gunicorn.
+- Compose project `truck-routing` has two services, `app` and `caddy`. Only Caddy publishes ports (80 and 443) and handles automatic HTTPS. Both restart unless stopped. Caddy's `/data` volume holds certificates and must persist.
+- Configuration comes from `.env`: `HERE_API_KEY`, `SECRET_KEY`, `ALLOWED_HOSTS`, `DEBUG` (0 in production), `SITE_ADDRESS` and `APP_VERSION`. Django trusts `X-Forwarded-Proto` from Caddy. Caddy does the HTTP to HTTPS redirect, not Django.
+- The container health check calls `/api/health` with the first `ALLOWED_HOSTS` entry as the Host header, so `localhost` is never added to `ALLOWED_HOSTS`.
+- The VM also runs another project's container, `ai-copilot-postgres-1`. Never stop, remove or reconfigure it. Never run `docker system prune` or prune volumes. Only touch the `truck-routing` Compose project.
+- CI (`.github/workflows/ci.yml`) runs the backend tests and Django deploy checks, the frontend type check and the Docker build.
+
 ## API
 
+- `GET /api/health` returns `{status, version, hereConfigured}`. The page shows it.
 - `GET /api/places?q=` returns address suggestions.
 - `POST /api/trips/analyze` takes inputs and returns routes (geometry, distance, duration, checkpoints, miles by level, average risk, blocked flag, rank), the recommendation and its reason, and the effective thresholds for this load.
 - `POST /api/trips/heatmap` takes the analysis ID and returns the corridor grid for hours 0 to 48 in one response.
