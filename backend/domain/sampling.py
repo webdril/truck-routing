@@ -117,3 +117,35 @@ def place_checkpoints(points, provider_length_m, interval_miles):
         lat, lon = point_at(points, cumulative, miles * M_PER_MILE * geometry_per_provider)
         result.append(Checkpoint(lat=lat, lon=lon, miles=miles, represented_miles=rep))
     return result
+
+
+def simplify(points, tolerance_deg):
+    """Douglas-Peucker in degrees. Only for drawing; never measure along the result."""
+    return [points[i] for i in simplify_indices(points, tolerance_deg)]
+
+
+def simplify_indices(points, tolerance_deg):
+    """Indices of the points Douglas-Peucker keeps, so callers can look up distances on the full line."""
+    if len(points) < 3:
+        return list(range(len(points)))
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        first, last = stack.pop()
+        (ay, ax), (by, bx) = points[first], points[last]
+        dx, dy = bx - ax, by - ay
+        norm = dx * dx + dy * dy
+        worst, worst_d = None, tolerance_deg * tolerance_deg
+        for i in range(first + 1, last):
+            py, px = points[i]
+            t = ((px - ax) * dx + (py - ay) * dy) / norm if norm else 0.0
+            t = min(1.0, max(0.0, t))
+            ex, ey = ax + t * dx - px, ay + t * dy - py
+            d = ex * ex + ey * ey
+            if d > worst_d:
+                worst, worst_d = i, d
+        if worst is not None:
+            keep[worst] = True
+            stack += [(first, worst), (worst, last)]
+    return [i for i, k in enumerate(keep) if k]
