@@ -258,6 +258,12 @@ HERE route counts and overlap (live, no weight). Overlap is the share of one rou
 
 Milestone 0 is **closed** (2026-12-07). Every [VERIFY] item is answered. Short trips that return 2 routes get a third from the avoid-area fallback. If that fails, show the routes found with the "fewer than three" message (rule 7, step 4).
 
+## Milestone 3 findings (2026-12-08)
+
+- HERE Autosuggest returns 400 without `at`, `in=bbox`, `in=circle` or `in=ring`; `in=countryCode:USA` alone is not enough. We send `at` at the centre of the US with `in=countryCode:USA` and drop items without a `position` (category and chain queries).
+- Time zones come from coordinates offline with `tzfpy` (no network, 4.8 MB). `tzdata` is pinned so `zoneinfo` works in the slim image.
+- Live runs (42,000 lb, 08:00 next day): Chicago to Indianapolis needed one avoid-area call for its third route; Dallas to Denver and Chicago to Los Angeles got three from the first call. Chicago to Los Angeles at 10 miles is 629 checkpoints and 583 weather cells, fetched in about 4.5 s.
+
 ## Milestones (about 16 hours)
 
 | # | Work | Hours | Done when |
