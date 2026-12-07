@@ -73,6 +73,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "trips.errors.handler",
+    # Caddy replaces X-Forwarded-For with the real client IP, so trust exactly one proxy.
+    "NUM_PROXIES": 1,
+    # Loose enough for a reviewer: autocomplete is debounced, and one analysis is one click.
+    "DEFAULT_THROTTLE_RATES": {"places": "120/min", "analyze_burst": "10/min", "analyze_daily": "150/day"},
 }
 
 USE_TZ = True
@@ -83,4 +88,6 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
+    # httpx logs full request URLs at INFO, and HERE URLs carry the API key.
+    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
 }
