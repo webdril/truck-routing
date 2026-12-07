@@ -1,0 +1,18 @@
+{
+  "description": "Required risk cases from CLAUDE.md. Both the Python and TypeScript suites run against this file. Units: wind mph, rain and snow in/hr, load lb (cargo only).",
+  "cases": [
+    {"wind": 24.9, "rain": 0,    "snow": 0,   "load": 45000, "level": "low"},
+    {"wind": 25,   "rain": 0,    "snow": 0,   "load": 10000, "level": "moderate"},
+    {"wind": 35,   "rain": 0,    "snow": 0,   "load": 40000, "level": "high"},
+    {"wind": 35,   "rain": 0,    "snow": 0,   "load": 40001, "level": "severe",    "cause": "wind", "loadRule": true},
+    {"wind": 45,   "rain": 0,    "snow": 0,   "load": 30000, "level": "severe"},
+    {"wind": 45,   "rain": 0,    "snow": 0,   "load": 30001, "level": "no_travel", "cause": "wind", "loadRule": true},
+    {"wind": 55,   "rain": 0,    "snow": 0,   "load": 1,     "level": "no_travel", "cause": "wind", "loadRule": false},
+    {"wind": 0,    "rain": 0.25, "snow": 0,   "load": 10000, "level": "high",      "cause": "rain"},
+    {"wind": 0,    "rain": 1.00, "snow": 0,   "load": 10000, "level": "severe",    "cause": "rain"},
+    {"wind": 0,    "rain": 1.01, "snow": 0,   "load": 10000, "level": "no_travel", "cause": "rain"},
+    {"wind": 0,    "rain": 0,    "snow": 3.0, "load": 10000, "level": "severe",    "cause": "snow"},
+    {"wind": 0,    "rain": 0,    "snow": 3.1, "load": 10000, "level": "no_travel", "cause": "snow"},
+    {"wind": 30,   "rain": 0.6,  "snow": 0,   "load": 10000, "level": "severe",    "cause": "rain"}
+  ]
+}
