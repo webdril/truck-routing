@@ -1,0 +1,69 @@
+{
+ "items": [
+  {
+   "title": "Chicago, IL, United States",
+   "id": "here:cm:namedplace:21002647",
+   "resultType": "locality",
+   "address": {
+    "label": "Chicago, IL, United States"
+   },
+   "position": {
+    "lat": 41.88425,
+    "lng": -87.63245
+   }
+  },
+  {
+   "title": "Chicago Ave, Lebanon, KS 66952, United States",
+   "id": "here:af:street:VCIvpUNFYJFKIkyqEBdP9A",
+   "resultType": "street",
+   "address": {
+    "label": "Chicago Ave, Lebanon, KS 66952, United States"
+   },
+   "position": {
+    "lat": 39.80983,
+    "lng": -98.55589
+   }
+  },
+  {
+   "title": "Chicago St, Lebanon, KS 66952, United States",
+   "id": "here:af:street:eTtVfSLHLPlAL5Ezf7YisB",
+   "resultType": "street",
+   "address": {
+    "label": "Chicago St, Lebanon, KS 66952, United States"
+   },
+   "position": {
+    "lat": 39.80983,
+    "lng": -98.55589
+   }
+  },
+  {
+   "title": "Chickasha, OK, United States",
+   "id": "here:cm:namedplace:21038654",
+   "resultType": "locality",
+   "address": {
+    "label": "Chickasha, OK, United States"
+   },
+   "position": {
+    "lat": 35.05238,
+    "lng": -97.93615
+   }
+  },
+  {
+   "title": "Chicago Heights, IL, United States",
+   "id": "here:cm:namedplace:21002648",
+   "resultType": "locality",
+   "address": {
+    "label": "Chicago Heights, IL, United States"
+   },
+   "position": {
+    "lat": 41.50246,
+    "lng": -87.64058
+   }
+  },
+  {
+   "title": "Chicken restaurants",
+   "id": "here:cm:category:chicken",
+   "resultType": "categoryQuery"
+  }
+ ]
+}
