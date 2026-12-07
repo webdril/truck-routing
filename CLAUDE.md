@@ -264,4 +264,4 @@ If time runs short, cut the Wind/Rain/Snow layer choices and playback. Do not cu
 
 ## README must include
 
-Live link, setup, a short architecture description, the risk and ranking rules, the assumptions above (shared endpoints, sustained wind, No Travel handling, continuous driving, vehicle weight, slider starting at departure), known limits, what would come next, and how AI tools were used.
+Live link, setup, a short architecture description, the risk and ranking rules, the assumptions above (shared endpoints, sustained wind, No Travel handling, continuous driving, vehicle weight, 65 mph truck speed cap used for ETAs and ranking, slider starting at departure), known limits, what would come next, and how AI tools were used.

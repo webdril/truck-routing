@@ -1,0 +1,125 @@
+"""Route summaries, ranking and the recommendation reason. Pure: no I/O, no clock."""
+
+from dataclasses import dataclass, field
+
+from .risk import Level
+
+
+@dataclass(frozen=True)
+class CheckpointRisk:
+    level: Level | None
+    miles: float  # represented miles
+
+
+@dataclass(frozen=True)
+class RouteInput:
+    route_id: str
+    name: str
+    duration_s: float
+    checkpoints: list = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RouteSummary:
+    route_id: str
+    name: str
+    duration_s: float
+    miles_by_level: dict
+    average_risk: float  # weighted by represented miles, 0 to 4
+
+    @property
+    def severe_miles(self):
+        return self.miles_by_level[Level.SEVERE]
+
+    @property
+    def high_miles(self):
+        return self.miles_by_level[Level.HIGH]
+
+    @property
+    def no_travel_miles(self):
+        return self.miles_by_level[Level.NO_TRAVEL]
+
+    @property
+    def blocked(self):
+        return self.no_travel_miles > 0
+
+
+@dataclass(frozen=True)
+class Ranking:
+    ordered: list
+    recommended: RouteSummary | None
+    reason: str
+    all_blocked: bool
+
+
+def summarize(route):
+    miles = {level: 0.0 for level in Level}
+    for cp in route.checkpoints:
+        if cp.level is None:
+            raise ValueError(f"{route.name} has a checkpoint with unknown weather")
+        miles[cp.level] += cp.miles
+    total = sum(miles.values())
+    average = sum(level * m for level, m in miles.items()) / total if total else 0.0
+    return RouteSummary(route.route_id, route.name, route.duration_s, miles, average)
+
+
+def _key(s):
+    # Rounded so float noise does not decide.
+    return (round(s.severe_miles, 1), round(s.high_miles, 1), round(s.average_risk, 2), s.duration_s)
+
+
+def _blocked_key(s):
+    return (round(s.no_travel_miles, 1), *_key(s))
+
+
+def _num(miles):
+    r = round(miles, 1)
+    return f"{r:g}" if r == int(r) else f"{r:.1f}"
+
+
+def _duration(seconds):
+    minutes = round(abs(seconds) / 60)
+    hours, mins = divmod(minutes, 60)
+    if not hours:
+        return f"{mins} minutes" if mins != 1 else "1 minute"
+    return f"{hours} h {mins} min" if mins else f"{hours} h"
+
+
+def _time_note(winner, other):
+    diff = winner.duration_s - other.duration_s
+    if round(abs(diff) / 60) == 0:
+        return ""
+    return f" Adds {_duration(diff)}." if diff > 0 else f" Saves {_duration(diff)}."
+
+
+def _reason(winner, runner_up):
+    if runner_up is None:
+        return "The only route found."
+    if runner_up.blocked:
+        return f"{runner_up.name} has No Travel stretches.{_time_note(winner, runner_up)}"
+    w, r = _key(winner), _key(runner_up)
+    if w[0] != r[0]:
+        return f"{_num(w[0])} Severe miles, against {_num(r[0])} on {runner_up.name}.{_time_note(winner, runner_up)}"
+    if w[1] != r[1]:
+        return f"{_num(w[1])} High miles, against {_num(r[1])} on {runner_up.name}.{_time_note(winner, runner_up)}"
+    if w[2] != r[2]:
+        return (f"Average risk {w[2]:.2f}, against {r[2]:.2f} on {runner_up.name}."
+                f"{_time_note(winner, runner_up)}")
+    if w[3] != r[3]:
+        return f"Same risk as {runner_up.name}. {_duration(r[3] - w[3])} faster."
+    return f"Same risk and time as {runner_up.name}."
+
+
+def rank(routes):
+    """Unblocked routes by (severe, high, average risk, duration); a route with any No Travel
+    checkpoint is blocked and never recommended while an unblocked route exists."""
+    summaries = [summarize(r) for r in routes]
+    if not summaries:
+        raise ValueError("no routes to rank")
+    open_ = sorted((s for s in summaries if not s.blocked), key=_key)
+    blocked = sorted((s for s in summaries if s.blocked), key=_blocked_key)
+    if not open_:
+        return Ranking(blocked, None, "Do not depart at this time. Every route has No Travel stretches.", True)
+    ordered = open_ + blocked
+    runner_up = ordered[1] if len(ordered) > 1 else None
+    return Ranking(ordered, ordered[0], _reason(ordered[0], runner_up), False)
