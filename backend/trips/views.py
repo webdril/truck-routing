@@ -1,4 +1,5 @@
 import os
+import re
 
 from django.conf import settings
 from django.utils import timezone
@@ -9,7 +10,7 @@ from rest_framework.response import Response
 from . import services
 from .serializers import AnalyzeSerializer
 from .services import InputError
-from .throttles import AnalyzeBurstThrottle, AnalyzeDailyThrottle, PlacesThrottle
+from .throttles import AnalyzeBurstThrottle, AnalyzeDailyThrottle, HeatmapThrottle, PlacesThrottle
 
 
 @api_view(["GET"])
@@ -37,6 +38,15 @@ def analyze(request):
     serializer = AnalyzeSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     return Response(services.analyze(serializer.to_request(), now=timezone.now()))
+
+
+@api_view(["POST"])
+@throttle_classes([HeatmapThrottle])
+def heatmap(request):
+    analysis_id = request.data.get("analysisId") if isinstance(request.data, dict) else None
+    if not isinstance(analysis_id, str) or not re.fullmatch(r"[0-9a-f]{32}", analysis_id):
+        raise InputError("invalid_input", "analysisId must be the ID returned by the analysis.", "analysisId")
+    return Response(services.heatmap(analysis_id))
 
 
 @api_view(["GET", "POST", "PUT", "PATCH", "DELETE"])

@@ -102,11 +102,20 @@ class CachedWeather:
         self._cache = cache
         self._clock = clock
 
+    @staticmethod
+    def _key(cell, start_utc, end_utc):
+        return f"wx:{cell[0]:.2f},{cell[1]:.2f}:{_hour(start_utc)}/{_hour(end_utc)}"
+
+    def cached(self, points, start_utc, end_utc):
+        """{point: HourlySeries} for the points whose cell is already cached; fetches nothing."""
+        keys = {p: self._key(cell_of(p), start_utc, end_utc) for p in points}
+        found = self._cache.get_many(list(set(keys.values())))
+        return {p: found[k] for p, k in keys.items() if k in found}
+
     def for_points(self, points, start_utc, end_utc):
         """({point: HourlySeries}, stats)."""
         cells = sorted({cell_of(p) for p in points})
-        window = f"{_hour(start_utc)}/{_hour(end_utc)}"
-        keys = {c: f"wx:{c[0]:.2f},{c[1]:.2f}:{window}" for c in cells}
+        keys = {c: self._key(c, start_utc, end_utc) for c in cells}
         cached = self._cache.get_many(list(keys.values()))
         found = {c: cached[k] for c, k in keys.items() if k in cached}
         missing = [c for c in cells if c not in found]

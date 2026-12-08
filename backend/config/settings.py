@@ -77,7 +77,8 @@ REST_FRAMEWORK = {
     # Caddy replaces X-Forwarded-For with the real client IP, so trust exactly one proxy.
     "NUM_PROXIES": 1,
     # Loose enough for a reviewer: autocomplete is debounced, and one analysis is one click.
-    "DEFAULT_THROTTLE_RATES": {"places": "120/min", "analyze_burst": "10/min", "analyze_daily": "150/day"},
+    "DEFAULT_THROTTLE_RATES": {"places": "120/min", "analyze_burst": "10/min", "analyze_daily": "150/day",
+                               "heatmap": "30/min"},
 }
 
 USE_TZ = True

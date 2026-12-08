@@ -14,3 +14,7 @@ class AnalyzeBurstThrottle(AnonRateThrottle):
 
 class AnalyzeDailyThrottle(AnonRateThrottle):
     scope = "analyze_daily"
+
+
+class HeatmapThrottle(AnonRateThrottle):
+    scope = "heatmap"

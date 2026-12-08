@@ -12,6 +12,7 @@ from django.core.cache import cache
 from tzfpy import get_tz
 
 from domain.eta import elapsed_seconds, forecast_window, local_to_utc, to_local, weather_at
+from domain.heatmap import band_grid, thin
 from domain.ranking import CheckpointRisk, RouteInput, rank
 from domain.risk import Level, classify, effective_thresholds
 from domain.routes import MAX_ROUTES, Candidate, fallback_boxes, pick
@@ -319,6 +320,80 @@ def analyze(req, *, now, routing=None, weather=None):
     log.info("analysis %s: routes=%d here_calls=%d checkpoints=%d weather_cells=%d fetched=%d ms=%d",
              analysis_id, len(routes), here_calls, len(points), weather_stats["locations"],
              weather_stats["fetched"], elapsed_ms)
+    return result
+
+
+# ---------------------------------------------------------------- heatmap
+
+HEATMAP_HOURS = 48
+HEATMAP_BAND_MILES = 40
+HEATMAP_MAX_NEW_POINTS = 200
+# Values are sent as integers: wind in hundredths of a mph, rain and snow in thousandths of an inch.
+HEATMAP_SCALE = {"wind": 100, "rain": 1000, "snow": 1000}
+
+
+def _utc(text, fmt):
+    return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+
+
+def _scaled(value, scale):
+    return None if value is None else round(value * scale)
+
+
+def heatmap(analysis_id, weather=None):
+    """Weather on a grid around the routes for each hour from departure to +48 h. New grid points
+    are capped at 200; checkpoint cells already cached by the analysis are added for free."""
+    analysis = cache.get(f"analysis:{analysis_id}")
+    if analysis is None:
+        raise InputError("analysis_expired", "This analysis has expired. Run it again.", "analysisId", 410)
+    found = cache.get(f"heatmap:{analysis_id}")
+    if found is not None:
+        return found
+
+    started = time.monotonic()
+    start = _utc(analysis["forecastWindow"]["startUtc"], "%Y-%m-%dT%H:%MZ")
+    end = _utc(analysis["forecastWindow"]["endUtc"], "%Y-%m-%dT%H:%MZ")
+    departure = _utc(analysis["departure"]["utc"], "%Y-%m-%dT%H:%M:%SZ")
+    lines = [[(lat, lon) for lon, lat in r["geometry"]] for r in analysis["routes"]]
+    grid, spacing = band_grid(lines, HEATMAP_BAND_MILES, HEATMAP_MAX_NEW_POINTS)
+
+    weather = weather or CachedWeather(OpenMeteo(shared_client()), cache)
+    on_route = weather.cached([(c["lat"], c["lon"]) for r in analysis["routes"] for c in r["checkpoints"]], start, end)
+    extra = thin(list(on_route), grid, spacing / 2)
+    series, stats = weather.for_points(grid, start, end)
+    series.update({p: on_route[p] for p in extra})
+    points = grid + extra
+
+    fields = {"wind": [], "rain": [], "snow": []}
+    missing = 0
+    for hour in range(HEATMAP_HOURS + 1):
+        at = (departure + timedelta(hours=hour)).timestamp()
+        row = {k: [] for k in fields}
+        for p in points:
+            w = weather_at(at, series[p])
+            missing += w.wind_mph is None or w.rain_in is None or w.snow_in is None
+            row["wind"].append(_scaled(w.wind_mph, HEATMAP_SCALE["wind"]))
+            row["rain"].append(_scaled(w.rain_in, HEATMAP_SCALE["rain"]))
+            row["snow"].append(_scaled(w.snow_in, HEATMAP_SCALE["snow"]))
+        for k in fields:
+            fields[k].append(row[k])
+
+    result = {
+        "analysisId": analysis_id,
+        "departure": analysis["departure"],
+        "hours": HEATMAP_HOURS,
+        "points": [[round(lon, 4), round(lat, 4)] for lat, lon in points],
+        "spacingMiles": round(spacing, 1),
+        "bandMiles": HEATMAP_BAND_MILES,
+        "scale": HEATMAP_SCALE,
+        **fields,
+        "thresholds": analysis["thresholds"],
+        "stats": {"gridPoints": len(grid), "routePoints": len(extra), "weatherLocationsFetched": stats["fetched"],
+                  "missingValues": missing, "elapsedMs": round((time.monotonic() - started) * 1000)},
+    }
+    cache.set(f"heatmap:{analysis_id}", result, ANALYSIS_SECONDS)
+    log.info("heatmap %s: grid=%d route=%d fetched=%d spacing=%.1f missing=%d", analysis_id, len(grid), len(extra),
+             stats["fetched"], spacing, missing)
     return result
 
 
