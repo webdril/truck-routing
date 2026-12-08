@@ -184,7 +184,7 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
     if (map.getSource("heatmap")) map.removeSource("heatmap");
     heatRef.current = null;
     if (!heatmap) return;
-    const field = buildField(heatmap);
+    const field = buildField(heatmap, (latest.current.analysis?.routes ?? []).map((r) => r.geometry));
     const canvas = document.createElement("canvas");
     canvas.width = field.width;
     canvas.height = field.height;

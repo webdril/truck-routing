@@ -1,19 +1,28 @@
 /**
- * The heatmap field: weather values interpolated between the server's grid points onto a small
- * canvas laid out in Web Mercator, so MapLibre can stretch it over the map without distortion.
+ * The heatmap field: weather values interpolated over the server's regular lat/lon lattice onto
+ * a small canvas laid out in Web Mercator, so MapLibre can stretch it over the map without
+ * distortion.
  *
- * Once per trip, `buildField` finds each pixel's 4 nearest points and inverse-distance weights.
- * Each frame, `drawFrame` blends the two surrounding hours, applies the weights, scores risk
- * and writes colours. Nothing here touches the network or React.
+ * Once per trip, `buildField` finds each pixel's lattice cell and blends its 4 corners bilinearly:
+ * the field is continuous, passes exactly through every grid point and never goes beyond its
+ * corner values, so a peak is neither flattened nor exaggerated. The band fades
+ * out by distance from the routes, which gives one even edge. Each frame, `drawFrame` blends the
+ * two surrounding hours, applies the weights, scores risk and writes colours. Nothing here
+ * touches the network or React.
  */
 import { LEVELS } from "../levels.ts";
 import { riskScore, type Thresholds } from "./risk.ts";
+
+/** The `count` points sit at (south + row * dLat, west + col * dLon). */
+export type Lattice = { count: number; south: number; west: number; dLat: number; dLon: number };
 
 export type HeatmapData = {
   analysisId: string;
   hours: number; // the last hour offset; values run from 0 to `hours`
   points: [number, number][]; // [lon, lat]
   spacingMiles: number;
+  bandMiles: number;
+  lattice: Lattice;
   scale: { wind: number; rain: number; snow: number };
   wind: (number | null)[][]; // [hour][point], scaled integers
   rain: (number | null)[][];
@@ -41,7 +50,9 @@ export type Field = {
 
 const LONG_SIDE = 320;
 const EARTH_MILES = 24_901.46;
+const MILES_PER_DEG = 69.05;
 const SHADES = 32;
+const FADE_MILES = 10; // the band fades out over its last 10 miles
 
 // Web Mercator, normalised to 0..1 like MapLibre's MercatorCoordinate.
 export const mercX = (lon: number) => (lon + 180) / 360;
@@ -58,65 +69,110 @@ export function pixelOf(f: Field, lon: number, lat: number) {
   return { x: ((mercX(lon) - f.x0) / (f.x1 - f.x0)) * f.width, y: ((mercY(lat) - f.y0) / (f.y1 - f.y0)) * f.height };
 }
 
-/** The 4 nearest points to a Mercator position and their inverse-distance-squared weights. */
-function nearest4(xs: Float64Array, ys: Float64Array, x: number, y: number) {
-  const idx = [0, 0, 0, 0];
-  const d2 = [Infinity, Infinity, Infinity, Infinity];
-  for (let i = 0; i < xs.length; i++) {
-    const dx = xs[i] - x, dy = ys[i] - y;
-    const d = dx * dx + dy * dy;
-    if (d >= d2[3]) continue;
-    let k = 3;
-    while (k > 0 && d2[k - 1] > d) {
-      d2[k] = d2[k - 1];
-      idx[k] = idx[k - 1];
-      k--;
-    }
-    d2[k] = d;
-    idx[k] = i;
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+type Cell = { idx: number[]; w: number[] };
+
+/** Index of each lattice node by (row, col). */
+function latticeIndex(data: Pick<HeatmapData, "points" | "lattice">) {
+  const { count, south, west, dLat, dLon } = data.lattice;
+  const index = new Map<number, number>();
+  for (let i = 0; i < count; i++) {
+    const [lon, lat] = data.points[i];
+    index.set(Math.round((lat - south) / dLat) * 100_000 + Math.round((lon - west) / dLon), i);
   }
-  const w = [0, 0, 0, 0];
-  if (d2[0] < 1e-18) w[0] = 1; // on a point: exactly its value
-  else {
-    let sum = 0;
-    for (let k = 0; k < 4; k++) if (d2[k] < Infinity) sum += w[k] = 1 / d2[k];
-    for (let k = 0; k < 4; k++) w[k] /= sum;
-  }
-  return { idx, w, nearest: Math.sqrt(d2[0]) };
+  return index;
 }
 
-export function buildField(data: Pick<HeatmapData, "points" | "spacingMiles">, longSide = LONG_SIDE): Field {
-  const n = data.points.length;
-  const xs = new Float64Array(n), ys = new Float64Array(n);
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, sumLat = 0;
-  data.points.forEach(([lon, lat], i) => {
-    xs[i] = mercX(lon);
-    ys[i] = mercY(lat);
-    minX = Math.min(minX, xs[i]); maxX = Math.max(maxX, xs[i]);
-    minY = Math.min(minY, ys[i]); maxY = Math.max(maxY, ys[i]);
-    sumLat += lat;
+/** The lattice cell around [lon, lat]: its corner nodes and bilinear weights, summing
+ * to 1 over the corners that exist. Null outside the lattice. Exactly 1 on a node. */
+function cellAt(data: Pick<HeatmapData, "lattice">, index: Map<number, number>, lon: number, lat: number): Cell | null {
+  const { south, west, dLat, dLon } = data.lattice;
+  const fr = (lat - south) / dLat, fc = (lon - west) / dLon;
+  const r0 = Math.floor(fr), c0 = Math.floor(fc);
+  const ty = fr - r0, tx = fc - c0;
+  const corners: [number, number, number][] = [[r0, c0, (1 - ty) * (1 - tx)], [r0, c0 + 1, (1 - ty) * tx], [r0 + 1, c0, ty * (1 - tx)], [r0 + 1, c0 + 1, ty * tx]];
+  const idx = [0, 0, 0, 0], w = [0, 0, 0, 0];
+  let sum = 0;
+  corners.forEach(([r, c, weight], k) => {
+    const i = index.get(r * 100_000 + c);
+    if (i === undefined || weight === 0) return;
+    idx[k] = i;
+    w[k] = weight;
+    sum += weight;
   });
-  const pad = 1.3 * data.spacingMiles * mercPerMile(sumLat / n);
+  if (sum < 1e-9) return null;
+  for (let k = 0; k < 4; k++) w[k] /= sum;
+  return { idx, w };
+}
+
+/** Miles from [lon, lat] to the nearest route, or Infinity beyond `limit`. */
+function routeDistance(lines: [number, number][][], limit: number) {
+  const cell = limit / MILES_PER_DEG; // bucket size in degrees of latitude
+  const buckets = new Map<string, [number, number][]>();
+  for (const line of lines) {
+    for (let i = 0; i < line.length; i++) {
+      const a = line[i], b = line[Math.min(i + 1, line.length - 1)];
+      const miles = Math.hypot((b[0] - a[0]) * MILES_PER_DEG * Math.cos((a[1] * Math.PI) / 180), (b[1] - a[1]) * MILES_PER_DEG);
+      const n = Math.max(1, Math.ceil(miles / 2)); // a point every 2 miles
+      for (let j = 0; j < n; j++) {
+        const p: [number, number] = [a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n];
+        const key = `${Math.floor(p[1] / cell)},${Math.floor(p[0] / cell)}`;
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(p);
+        else buckets.set(key, [p]);
+      }
+    }
+  }
+  return (lon: number, lat: number) => {
+    const c = Math.cos((lat * Math.PI) / 180);
+    const reach = Math.ceil(1 / Math.max(0.2, c));
+    const bi = Math.floor(lat / cell), bj = Math.floor(lon / cell);
+    let best = Infinity;
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -reach; dj <= reach; dj++) {
+        for (const [plon, plat] of buckets.get(`${bi + di},${bj + dj}`) ?? []) {
+          const d = Math.hypot((plon - lon) * MILES_PER_DEG * c, (plat - lat) * MILES_PER_DEG);
+          if (d < best) best = d;
+        }
+      }
+    }
+    return best <= limit ? best : Infinity;
+  };
+}
+
+/** `lines` are the routes ([lon, lat]); the band fades out towards `bandMiles` from them. */
+export function buildField(data: Pick<HeatmapData, "points" | "spacingMiles" | "bandMiles" | "lattice">, lines: [number, number][][], longSide = LONG_SIDE): Field {
+  const nodes = data.points.slice(0, data.lattice.count);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, sumLat = 0;
+  for (const [lon, lat] of nodes) {
+    const x = mercX(lon), y = mercY(lat);
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    sumLat += lat;
+  }
+  const pad = 0.5 * data.spacingMiles * mercPerMile(sumLat / nodes.length);
   const x0 = minX - pad, x1 = maxX + pad, y0 = minY - pad, y1 = maxY + pad;
   const wide = x1 - x0 >= y1 - y0;
   const width = wide ? longSide : Math.max(2, Math.round((longSide * (x1 - x0)) / (y1 - y0)));
   const height = wide ? Math.max(2, Math.round((longSide * (y1 - y0)) / (x1 - x0))) : longSide;
 
+  const index = latticeIndex(data);
+  const distance = routeDistance(lines, data.bandMiles);
+  const fadeStart = data.bandMiles - FADE_MILES;
   const pixels: number[] = [], nbr: number[] = [], wts: number[] = [], fade: number[] = [];
   for (let py = 0; py < height; py++) {
-    const y = y0 + ((py + 0.5) / height) * (y1 - y0);
-    // The grid spacing is in miles, so its Mercator size grows towards the poles.
-    const s = data.spacingMiles * mercPerMile(latOf(y));
-    const fadeStart = 0.75 * s, fadeEnd = 1.25 * s;
+    const lat = latOf(y0 + ((py + 0.5) / height) * (y1 - y0));
     for (let px = 0; px < width; px++) {
-      const x = x0 + ((px + 0.5) / width) * (x1 - x0);
-      const { idx, w, nearest } = nearest4(xs, ys, x, y);
-      if (nearest >= fadeEnd) continue; // outside the band
+      const lon = lonOf(x0 + ((px + 0.5) / width) * (x1 - x0));
+      const d = distance(lon, lat);
+      if (d === Infinity) continue; // outside the band
+      const cell = cellAt(data, index, lon, lat);
+      if (!cell) continue;
       pixels.push(py * width + px);
-      nbr.push(...idx);
-      wts.push(...w);
-      const t = Math.min(1, Math.max(0, (fadeEnd - nearest) / (fadeEnd - fadeStart)));
-      fade.push(t * t * (3 - 2 * t)); // smoothstep: soft band edges
+      nbr.push(...cell.idx);
+      wts.push(...cell.w);
+      fade.push(d <= fadeStart ? 1 : smooth(1 - (d - fadeStart) / FADE_MILES));
     }
   }
   return {
@@ -140,14 +196,12 @@ export function valuesAt(data: HeatmapData, hour: number, out = { wind: new Floa
   return out;
 }
 
-/** Interpolated values at any [lon, lat], with the same weights a pixel there would use. */
+/** Interpolated values at any [lon, lat], with the same weights a pixel there would use. Null outside the lattice. */
 export function sampleAt(data: HeatmapData, hour: number, lon: number, lat: number) {
-  const n = data.points.length;
-  const xs = new Float64Array(n), ys = new Float64Array(n);
-  data.points.forEach(([plon, plat], i) => { xs[i] = mercX(plon); ys[i] = mercY(plat); });
-  const { idx, w } = nearest4(xs, ys, mercX(lon), mercY(lat));
+  const cell = cellAt(data, latticeIndex(data), lon, lat);
+  if (!cell) return null;
   const v = valuesAt(data, hour);
-  const at = (arr: Float64Array) => idx.reduce((s, j, k) => s + (w[k] ? w[k] * arr[j] : 0), 0);
+  const at = (arr: Float64Array) => cell.idx.reduce((sum, j, k) => sum + (cell.w[k] ? cell.w[k] * arr[j] : 0), 0);
   return { wind: at(v.wind), rain: at(v.rain), snow: at(v.snow) };
 }
 
