@@ -28,7 +28,7 @@ def test_fewest_severe_miles_decides():
     b = route("B", 142, (H, 100))
     result = rank([a, b])
     assert result.recommended.name == "Route B"
-    assert result.reason == "0 Severe miles, against 75 on Route A. Adds 42 minutes."
+    assert result.reason == "Fewer Severe miles than the fastest route (A): 0 against 75, for 42 more minutes."
 
 
 def test_fewest_high_miles_decides_when_severe_ties():
@@ -36,7 +36,7 @@ def test_fewest_high_miles_decides_when_severe_ties():
     b = route("B", 100, (H, 10), (M, 90))
     result = rank([a, b])
     assert result.recommended.name == "Route B"
-    assert result.reason == "10 High miles, against 40 on Route A. Adds 10 minutes."
+    assert result.reason == "Fewer High miles than the fastest route (A): 10 against 40, for 10 more minutes."
 
 
 def test_lowest_average_risk_decides_when_high_ties():
@@ -44,7 +44,7 @@ def test_lowest_average_risk_decides_when_high_ties():
     b = route("B", 120, (H, 10), (L, 90))
     result = rank([a, b])
     assert result.recommended.name == "Route B"
-    assert result.reason == "Average risk 0.20, against 1.10 on Route A. Adds 30 minutes."
+    assert result.reason == "Lower risk than the fastest route (A): average 0.20 against 1.10, for 30 more minutes."
 
 
 def test_shortest_time_decides_when_risk_ties():
@@ -70,7 +70,7 @@ def test_one_blocked_route_is_never_recommended():
     assert [s.name for s in result.ordered] == ["Route B", "Route A"]
     assert result.ordered[1].blocked
     assert not result.all_blocked
-    assert result.reason == "Route A has No Travel stretches. Adds 30 minutes."
+    assert result.reason == "The fastest route (A) has 1 No Travel mile. This route takes 30 more minutes."
 
 
 def test_all_routes_blocked_recommends_none():
@@ -102,7 +102,7 @@ def test_time_in_the_reason_matches_the_rounded_durations_shown():
     # although the exact difference (41 min 40 s) would round to 42.
     a = RouteInput("a", "Route A", 9 * 3600 + 4 * 60 + 40, [CheckpointRisk(Level.SEVERE, 10)])
     b = RouteInput("b", "Route B", 9 * 3600 + 46 * 60 + 20, [CheckpointRisk(Level.LOW, 10)])
-    assert rank([a, b]).reason == "0 Severe miles, against 10 on Route A. Adds 41 minutes."
+    assert rank([a, b]).reason == "Fewer Severe miles than the fastest route (A): 0 against 10, for 41 more minutes."
 
 
 def test_durations_equal_to_the_minute_are_not_called_faster():
@@ -111,3 +111,51 @@ def test_durations_equal_to_the_minute_are_not_called_faster():
     result = rank([a, b])
     assert result.recommended.route_id == "a"
     assert result.reason == "Same risk and time as Route B."
+
+
+
+def secs(h, m, s=0):
+    return h * 3600 + m * 60 + s
+
+
+def test_recommended_route_is_compared_with_the_fastest_not_the_runner_up():
+    # Denver to Casper: A is fastest, C is the runner-up, B is recommended.
+    a = RouteInput("a", "Route A", secs(4, 34), [CheckpointRisk(M, 135), CheckpointRisk(L, 115)])  # 0.54
+    b = RouteInput("b", "Route B", secs(4, 50), [CheckpointRisk(M, 75), CheckpointRisk(L, 203)])  # 0.27
+    c = RouteInput("c", "Route C", secs(4, 44), [CheckpointRisk(M, 126), CheckpointRisk(L, 169)])  # 0.43
+    result = rank([a, b, c])
+    assert [s.name for s in result.ordered] == ["Route B", "Route C", "Route A"]  # ranking unchanged
+    assert result.reason == "Lower risk than the fastest route (A): average 0.27 against 0.54, for 16 more minutes."
+
+
+def test_fastest_route_recommended_keeps_the_runner_up_comparison():
+    a = RouteInput("a", "Route A", secs(4, 34), [CheckpointRisk(M, 25), CheckpointRisk(L, 225)])
+    c = RouteInput("c", "Route C", secs(4, 44), [CheckpointRisk(M, 100), CheckpointRisk(L, 150)])
+    assert rank([a, c]).reason == "Average risk 0.10, against 0.40 on Route C. Saves 10 minutes."
+
+
+def test_more_minutes_come_from_the_times_shown():
+    # 4 h 34 min 40 s shows as 4 h 35 min, 4 h 50 min 20 s as 4 h 50 min: 15 more minutes on screen.
+    a = RouteInput("a", "Route A", secs(4, 34, 40), [CheckpointRisk(H, 10)])
+    b = RouteInput("b", "Route B", secs(4, 50, 20), [CheckpointRisk(L, 10)])
+    assert rank([a, b]).reason == "Fewer High miles than the fastest route (A): 0 against 10, for 15 more minutes."
+
+
+def test_long_extra_time_is_in_hours():
+    a = RouteInput("a", "Route A", secs(30, 0), [CheckpointRisk(S, 10)])
+    b = RouteInput("b", "Route B", secs(31, 4), [CheckpointRisk(L, 10)])
+    assert rank([a, b]).reason == "Fewer Severe miles than the fastest route (A): 0 against 10, for 1 h 4 min more."
+
+
+def test_a_route_equal_to_the_fastest_on_screen_counts_as_fastest():
+    # 10 seconds slower, but both show 4 h 35 min: compare with the runner-up instead.
+    a = RouteInput("a", "Route A", secs(4, 34, 40), [CheckpointRisk(H, 10)])
+    b = RouteInput("b", "Route B", secs(4, 34, 50), [CheckpointRisk(L, 10)])
+    assert rank([a, b]).reason == "0 High miles, against 10 on Route A."
+
+
+def test_blocked_fastest_route_is_named():
+    a = RouteInput("a", "Route A", secs(3, 0), [CheckpointRisk(N, 12.5), CheckpointRisk(L, 100)])
+    b = RouteInput("b", "Route B", secs(3, 20), [CheckpointRisk(L, 112.5)])
+    c = RouteInput("c", "Route C", secs(3, 10), [CheckpointRisk(H, 50), CheckpointRisk(L, 62.5)])
+    assert rank([a, b, c]).reason == "The fastest route (A) has 12.5 No Travel miles. This route takes 20 more minutes."

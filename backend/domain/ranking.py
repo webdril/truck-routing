@@ -105,6 +105,26 @@ def _time_note(winner, other):
     return f" Adds {_duration_text(diff)}." if diff > 0 else f" Saves {_duration_text(diff)}."
 
 
+def _more_time(minutes):
+    return f"{minutes} more minute{'s' if minutes != 1 else ''}" if minutes < 60 else f"{_duration_text(minutes)} more"
+
+
+def _versus_fastest(winner, fastest):
+    """Why a slower route won: the first criterion that separates it from the fastest route."""
+    extra = _more_time(_minutes_apart(winner, fastest))
+    letter = fastest.name.removeprefix("Route ")
+    if fastest.blocked:
+        nt = _num(fastest.no_travel_miles)
+        return f"The fastest route ({letter}) has {nt} No Travel mile{'' if nt == '1' else 's'}. This route takes {extra}."
+    w, f = _key(winner), _key(fastest)
+    tag = f"the fastest route ({letter})"
+    if w[0] != f[0]:
+        return f"Fewer Severe miles than {tag}: {_num(w[0])} against {_num(f[0])}, for {extra}."
+    if w[1] != f[1]:
+        return f"Fewer High miles than {tag}: {_num(w[1])} against {_num(f[1])}, for {extra}."
+    return f"Lower risk than {tag}: average {w[2]:.2f} against {f[2]:.2f}, for {extra}."
+
+
 def _reason(winner, runner_up):
     if runner_up is None:
         return "The only route found."
@@ -134,5 +154,11 @@ def rank(routes):
     if not open_:
         return Ranking(blocked, None, "Do not depart at this time. Every route has No Travel stretches.", True)
     ordered = open_ + blocked
+    winner = ordered[0]
+    # A driver weighs the recommendation against the quickest option, so when the winner is
+    # slower than the fastest route (as shown, to the minute), explain it against that route.
+    fastest = min(summaries, key=lambda s: (display_minutes(s.duration_s), s.duration_s))
+    if display_minutes(fastest.duration_s) < display_minutes(winner.duration_s):
+        return Ranking(ordered, winner, _versus_fastest(winner, fastest), False)
     runner_up = ordered[1] if len(ordered) > 1 else None
-    return Ranking(ordered, ordered[0], _reason(ordered[0], runner_up), False)
+    return Ranking(ordered, winner, _reason(winner, runner_up), False)
