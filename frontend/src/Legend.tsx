@@ -8,8 +8,8 @@ export default function Legend() {
       elevation={2}
       aria-label="Risk legend"
       sx={{
-        position: "absolute", left: { xs: 8, sm: 12 }, bottom: { xs: 8, sm: 12 }, px: { xs: 1, sm: 1.5 }, py: { xs: 0.5, sm: 1.1 },
-        maxWidth: { xs: "calc(100% - 52px)", sm: 240 }, bgcolor: "rgba(255,255,255,0.95)",
+        alignSelf: "flex-start", px: { xs: 1, sm: 1.5 }, py: { xs: 0.5, sm: 1 }, maxWidth: { xs: "100%", sm: 260 },
+        bgcolor: "rgba(255,255,255,0.95)", pointerEvents: "auto",
       }}
     >
       <Typography variant="caption" sx={{ fontWeight: 700, display: { xs: "none", sm: "block" }, mb: 0.5 }}>
@@ -23,8 +23,8 @@ export default function Legend() {
           </Box>
         ))}
         <Box component="li" sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.6 }}>
-          <Box sx={{ width: 18, height: 4, borderRadius: 2, bgcolor: "#6f7d8c" }} />
-          <Typography variant="caption">Other routes (tap to select)</Typography>
+          <Box sx={{ width: 18, height: 3, borderRadius: 2, bgcolor: "#3a7fc2", opacity: 0.85, outline: "1.5px solid #fff" }} />
+          <Typography variant="caption">Thinner: other routes (tap to select)</Typography>
         </Box>
       </Box>
     </Paper>

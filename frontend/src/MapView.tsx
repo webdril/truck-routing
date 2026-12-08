@@ -1,34 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import maplibregl, { type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
-
-type GeoJSONFeatureCollection = Parameters<GeoJSONSource["setData"]>[0];
+import maplibregl, { type CanvasSource, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Analysis, Checkpoint, Route } from "./api";
-import { bounds, riskSegments } from "./geo";
-import { dayClock, miles } from "./format";
+import { bounds, labelPoints, riskSegments } from "./geo";
+import { dayClock, duration, miles } from "./format";
+import { buildField, drawFrame, makeLut, type Field, type HeatmapData, type Scratch } from "./heat/field.ts";
+import type { HourChannel } from "./heat/hour.ts";
 import { LEVEL, LEVEL_COLOR_EXPRESSION } from "./risk";
+
+type GeoJSONFeatureCollection = Parameters<GeoJSONSource["setData"]>[0];
+type Feature = GeoJSONFeatureCollection extends { features: (infer F)[] } ? F : never;
 
 const STYLE = "https://tiles.openfreemap.org/styles/positron";
 const US_VIEW = { center: [-98.5, 39.3] as [number, number], zoom: 3.3 };
 const EMPTY: GeoJSONFeatureCollection = { type: "FeatureCollection", features: [] };
 
-/**
- * Milestone 5 adds the heatmap canvas layer with `beforeId: HEATMAP_SLOT`, so it sits above
- * the base map's roads and below every route line, checkpoint and place label.
- */
+/** The heatmap layer goes just below this invisible layer: above the base map, below every route and label. */
 export const HEATMAP_SLOT = "heatmap-slot";
-const INTERACTIVE = ["checkpoints", "routes-muted-hit"];
+const INTERACTIVE = ["checkpoints", "route-labels", "routes-hit"];
+const IS_E2E = import.meta.env.MODE === "e2e";
 
 type Props = {
   analysis: Analysis | null;
   selectedId: string | null;
   onSelect: (routeId: string) => void;
+  heatmap: HeatmapData | null;
+  hour: HourChannel;
 };
 
-export default function MapView({ analysis, selectedId, onSelect }: Props) {
+type Heat = { field: Field; data: HeatmapData; ctx: CanvasRenderingContext2D; image: ImageData; lut: Uint8ClampedArray; scratch?: Scratch };
+
+export default function MapView({ analysis, selectedId, onSelect, heatmap, hour }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const heatRef = useRef<Heat | null>(null);
   const latest = useRef({ analysis, onSelect });
   const [ready, setReady] = useState(false);
 
@@ -56,12 +62,12 @@ export default function MapView({ analysis, selectedId, onSelect }: Props) {
           "Routing HERE",
         ],
       }),
-      "bottom-right",
+      "top-left",
     );
     mapRef.current = map;
-    // Browser tests need the map to find checkpoints on screen. Only the e2e build has this;
+    // Browser tests need the map to find things on screen. Only the e2e build has this;
     // Vite drops the branch from the production build.
-    if (import.meta.env.MODE === "e2e") (window as unknown as { __map?: maplibregl.Map }).__map = map;
+    if (IS_E2E) (window as unknown as { __map?: maplibregl.Map }).__map = map;
 
     map.on("load", () => {
       addLayers(map);
@@ -74,20 +80,15 @@ export default function MapView({ analysis, selectedId, onSelect }: Props) {
       attrib?.removeAttribute("open");
     });
 
+    const near = (p: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] => [[p.x - 6, p.y - 6], [p.x + 6, p.y + 6]];
     map.on("click", (e) => {
-      const box: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [e.point.x - 6, e.point.y - 6],
-        [e.point.x + 6, e.point.y + 6],
-      ];
-      const cp = map.queryRenderedFeatures(box, { layers: ["checkpoints"] })[0];
+      const cp = map.queryRenderedFeatures(near(e.point), { layers: ["checkpoints"] })[0];
       if (cp) return openPopup(map, cp);
-      const route = map.queryRenderedFeatures(box, { layers: ["routes-muted-hit"] })[0];
+      const route = map.queryRenderedFeatures(near(e.point), { layers: ["route-labels", "routes-hit"] })[0];
       if (route) latest.current.onSelect(String(route.properties.id));
     });
     map.on("mousemove", (e) => {
-      const hit = map.getLayer("checkpoints")
-        ? map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: INTERACTIVE })
-        : [];
+      const hit = map.getLayer("checkpoints") ? map.queryRenderedFeatures(near(e.point), { layers: INTERACTIVE }) : [];
       map.getCanvas().style.cursor = hit.length ? "pointer" : "";
     });
 
@@ -119,45 +120,44 @@ export default function MapView({ analysis, selectedId, onSelect }: Props) {
     };
   }, []);
 
-  // Route lines and checkpoints.
+  // Route lines, labels and checkpoints.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
     popupRef.current?.remove();
     const routes = analysis?.routes ?? [];
     const selected = routes.find((r) => r.id === selectedId) ?? null;
-    source(map, "routes").setData({
-      type: "FeatureCollection",
-      features: routes.map((r) => ({
+    const recommended = analysis?.recommendation.routeId;
+    source(map, "routes").setData(collection(routes.map((r) => ({
+      type: "Feature",
+      properties: { id: r.id, selected: r.id === selectedId },
+      geometry: { type: "LineString", coordinates: r.geometry },
+    }))));
+    source(map, "route-risk").setData(collection(routes.flatMap((r) =>
+      riskSegments(r).map((s): Feature => ({
         type: "Feature",
-        properties: { id: r.id, selected: r.id === selectedId },
-        geometry: { type: "LineString", coordinates: r.geometry },
+        properties: { route: r.id, selected: r.id === selectedId, level: s.level },
+        geometry: { type: "LineString", coordinates: s.coords },
       })),
-    });
-    source(map, "selected-risk").setData(
-      selected
-        ? {
-            type: "FeatureCollection",
-            features: riskSegments(selected).map((s) => ({
-              type: "Feature",
-              properties: { level: s.level },
-              geometry: { type: "LineString", coordinates: s.coords },
-            })),
-          }
-        : EMPTY,
-    );
-    source(map, "checkpoints").setData(
-      selected
-        ? {
-            type: "FeatureCollection",
-            features: selected.checkpoints.map((cp) => ({
-              type: "Feature",
-              properties: { route: selected.id, index: cp.index, level: cp.level },
-              geometry: { type: "Point", coordinates: [cp.lon, cp.lat] },
-            })),
-          }
-        : EMPTY,
-    );
+    )));
+    const anchors = labelPoints(routes);
+    source(map, "route-labels").setData(collection(routes.map((r, i) => ({
+      type: "Feature",
+      properties: {
+        id: r.id,
+        selected: r.id === selectedId,
+        recommended: r.id === recommended,
+        text: `${r.id} · ${duration(r.durationSeconds)}${r.id === recommended ? "\nRecommended" : ""}`,
+      },
+      geometry: { type: "Point", coordinates: anchors[i] },
+    }))));
+    source(map, "checkpoints").setData(collection(selected
+      ? selected.checkpoints.map((cp): Feature => ({
+          type: "Feature",
+          properties: { route: selected.id, index: cp.index, level: cp.level },
+          geometry: { type: "Point", coordinates: [cp.lon, cp.lat] },
+        }))
+      : []));
   }, [analysis, selectedId, ready]);
 
   // Frame a new analysis once; changing the selected route keeps the view.
@@ -171,71 +171,146 @@ export default function MapView({ analysis, selectedId, onSelect }: Props) {
       return;
     }
     const small = map.getContainer().clientWidth < 600;
+    // The bottom padding keeps routes clear of the legend and the hour slider.
     map.fitBounds(bounds(routes), {
-      padding: small ? { top: 30, bottom: 50, left: 30, right: 50 } : { top: 70, bottom: 110, left: 70, right: 70 },
+      padding: small ? { top: 36, bottom: 128, left: 24, right: 48 } : { top: 60, bottom: 190, left: 70, right: 70 },
       duration: 700,
       maxZoom: 10,
     });
   }, [analysisId, ready]);
 
+  // Heatmap: set up once per trip (weights and canvas), then redraw on slider changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    if (map.getLayer("heatmap")) map.removeLayer("heatmap");
+    if (map.getSource("heatmap")) map.removeSource("heatmap");
+    heatRef.current = null;
+    if (!heatmap) return;
+    const field = buildField(heatmap);
+    const canvas = document.createElement("canvas");
+    canvas.width = field.width;
+    canvas.height = field.height;
+    const ctx = canvas.getContext("2d")!;
+    heatRef.current = { field, data: heatmap, ctx, image: ctx.createImageData(field.width, field.height), lut: makeLut() };
+    drawHeat(map, heatRef.current, hour.value);
+    map.addSource("heatmap", { type: "canvas", canvas, coordinates: field.coordinates, animate: false });
+    map.addLayer(
+      { id: "heatmap", type: "raster", source: "heatmap", paint: { "raster-fade-duration": 0, "raster-resampling": "linear" } },
+      HEATMAP_SLOT,
+    );
+    if (IS_E2E) Object.assign(window as object, { __heat: { field, times: [] as number[] } });
+  }, [heatmap, ready, hour]);
+
+  useEffect(() => {
+    let frame = 0;
+    const unsubscribe = hour.subscribe(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const map = mapRef.current;
+        if (map && heatRef.current) drawHeat(map, heatRef.current, hour.value);
+      });
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [hour]);
+
   return <div ref={container} style={{ position: "absolute", inset: 0 }} data-testid="map" />;
+}
+
+function drawHeat(map: maplibregl.Map, heat: Heat, hour: number) {
+  const started = performance.now();
+  heat.scratch = drawFrame(heat.field, heat.data, hour, heat.image.data, heat.lut, heat.scratch);
+  heat.ctx.putImageData(heat.image, 0, 0);
+  // A canvas source copies the canvas into its texture only while "playing": play for one frame.
+  const src = map.getSource("heatmap") as CanvasSource | undefined;
+  if (src) {
+    src.play();
+    map.once("render", () => src.pause());
+  }
+  if (IS_E2E) (window as unknown as { __heat?: { times: number[] } }).__heat?.times.push(performance.now() - started);
+}
+
+function collection(features: Feature[]): GeoJSONFeatureCollection {
+  return { type: "FeatureCollection", features };
 }
 
 function source(map: maplibregl.Map, id: string) {
   return map.getSource(id) as GeoJSONSource;
 }
 
+/** A rounded label background that stretches to fit its text. */
+function addPill(map: maplibregl.Map, name: string, fill: string, stroke: string) {
+  const size = 32, r = 10;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const c = canvas.getContext("2d")!;
+  c.fillStyle = fill;
+  c.strokeStyle = stroke;
+  c.lineWidth = 2;
+  c.beginPath();
+  c.roundRect(1, 1, size - 2, size - 2, r);
+  c.fill();
+  c.stroke();
+  map.addImage(name, c.getImageData(0, 0, size, size), {
+    pixelRatio: 2, stretchX: [[r, size - r]], stretchY: [[r, size - r]], content: [r - 2, r - 4, size - r + 2, size - r + 4],
+  });
+}
+
 function addLayers(map: maplibregl.Map) {
-  // Our layers go under the base map's labels, so place names stay readable.
+  // Lines go under the base map's labels, so place names stay readable; route labels go on top.
   const labels = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
-  for (const id of ["routes", "selected-risk", "checkpoints"]) map.addSource(id, { type: "geojson", data: EMPTY });
+  for (const id of ["routes", "route-risk", "checkpoints", "route-labels"]) map.addSource(id, { type: "geojson", data: EMPTY });
+  addPill(map, "pill", "#ffffff", "#8a96a3");
+  addPill(map, "pill-recommended", "#2b8a3e", "#1f6b2f");
 
   const round = { "line-cap": "round", "line-join": "round" } as const;
-  const layers: maplibregl.LayerSpecification[] = [
+  const zoomed = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 3, a, 10, b] as maplibregl.ExpressionSpecification;
+  const lines: maplibregl.LayerSpecification[] = [
     { id: HEATMAP_SLOT, type: "background", paint: { "background-opacity": 0 } },
-    {
-      id: "routes-muted",
-      type: "line",
-      source: "routes",
-      filter: ["!", ["get", "selected"]],
-      layout: round,
-      paint: { "line-color": "#6f7d8c", "line-width": ["interpolate", ["linear"], ["zoom"], 3, 3, 10, 6], "line-opacity": 0.8 },
-    },
-    {
-      id: "routes-muted-hit",
-      type: "line",
-      source: "routes",
-      filter: ["!", ["get", "selected"]],
-      layout: round,
-      paint: { "line-color": "#000000", "line-width": 18, "line-opacity": 0 },
-    },
-    {
-      id: "route-selected-casing",
-      type: "line",
-      source: "selected-risk",
-      layout: round,
-      paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 3, 7, 10, 12] },
-    },
-    {
-      id: "route-selected",
-      type: "line",
-      source: "selected-risk",
-      layout: round,
-      paint: { "line-color": LEVEL_COLOR_EXPRESSION, "line-width": ["interpolate", ["linear"], ["zoom"], 3, 4, 10, 7] },
-    },
-    {
-      id: "checkpoints",
-      type: "circle",
-      source: "checkpoints",
+    // Other routes: also coloured by risk, but thinner and fainter.
+    { id: "routes-other-casing", type: "line", source: "route-risk", filter: ["!", ["get", "selected"]], layout: round,
+      paint: { "line-color": "#ffffff", "line-width": zoomed(5.5, 8), "line-opacity": 0.95 } },
+    { id: "routes-other", type: "line", source: "route-risk", filter: ["!", ["get", "selected"]], layout: round,
+      paint: { "line-color": LEVEL_COLOR_EXPRESSION, "line-width": zoomed(2.25, 3.5), "line-opacity": 0.85 } },
+    { id: "routes-hit", type: "line", source: "routes", filter: ["!", ["get", "selected"]], layout: round,
+      paint: { "line-color": "#000000", "line-width": 18, "line-opacity": 0 } },
+    { id: "route-selected-casing", type: "line", source: "route-risk", filter: ["get", "selected"], layout: round,
+      paint: { "line-color": "#ffffff", "line-width": zoomed(7, 12) } },
+    { id: "route-selected", type: "line", source: "route-risk", filter: ["get", "selected"], layout: round,
+      paint: { "line-color": LEVEL_COLOR_EXPRESSION, "line-width": zoomed(4, 7) } },
+    { id: "checkpoints", type: "circle", source: "checkpoints",
       paint: {
         "circle-color": LEVEL_COLOR_EXPRESSION,
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 3.5, 8, 6, 12, 8],
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 1.5,
-      },
-    },
+      } },
   ];
-  for (const layer of layers) map.addLayer(layer, labels);
+  for (const layer of lines) map.addLayer(layer, labels);
+  map.addLayer({
+    id: "route-labels",
+    type: "symbol",
+    source: "route-labels",
+    layout: {
+      "text-field": ["get", "text"],
+      "text-font": ["Noto Sans Bold"],
+      "text-size": ["interpolate", ["linear"], ["zoom"], 3, 11, 8, 12],
+      "text-line-height": 1.15,
+      "icon-image": ["case", ["get", "recommended"], "pill-recommended", "pill"],
+      "icon-text-fit": "both",
+      "icon-text-fit-padding": [2, 6, 2, 6],
+      // Try several sides of the anchor, so labels move rather than overlap.
+      "text-variable-anchor": ["bottom", "top", "left", "right", "bottom-left", "bottom-right", "top-left", "top-right"],
+      "text-radial-offset": 1.1,
+      "text-padding": 6,
+      "symbol-sort-key": ["case", ["get", "selected"], 0, ["get", "recommended"], 1, 2],
+    },
+    paint: { "text-color": ["case", ["get", "recommended"], "#ffffff", "#1b2430"] },
+  });
 }
 
 function el(tag: string, className: string, text?: string) {

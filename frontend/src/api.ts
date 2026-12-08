@@ -1,3 +1,7 @@
+import type { HeatmapData } from "./heat/field.ts";
+
+export type { HeatmapData };
+
 export type LevelKey = "low" | "moderate" | "high" | "severe" | "noTravel";
 
 export type Place = { id: string; label: string; lat: number; lon: number; timeZone: string | null };
@@ -89,6 +93,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function fetchPlaces(q: string, signal: AbortSignal): Promise<{ results: Place[] }> {
   return request(`/api/places?q=${encodeURIComponent(q)}`, { signal });
+}
+
+export function fetchHeatmap(analysisId: string): Promise<HeatmapData> {
+  return request("/api/trips/heatmap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ analysisId }),
+  });
 }
 
 export function analyzeTrip(body: AnalyzeRequest): Promise<Analysis> {

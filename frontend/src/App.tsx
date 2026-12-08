@@ -1,8 +1,10 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { Box, Button, Divider, Paper, Stack, Typography } from "@mui/material";
-import { useMutation } from "@tanstack/react-query";
-import { ApiError, analyzeTrip, type Analysis, type AnalyzeRequest, type Place } from "./api";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { ApiError, analyzeTrip, fetchHeatmap, type Analysis, type AnalyzeRequest, type HeatmapData, type Place } from "./api";
 import { tomorrowAt } from "./format";
+import { HourChannel } from "./heat/hour.ts";
+import HeatmapBar from "./HeatmapBar";
 import Legend from "./Legend";
 import { EmptyState, ErrorState, LoadingState, Results } from "./Results";
 import TripForm, { EMPTY_FORM, validate, type FieldErrors, type FieldName, type FormValues } from "./TripForm";
@@ -36,6 +38,7 @@ export default function App() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const [hour] = useState(() => new HourChannel());
 
   const analysis = useMutation<Analysis, ApiError, AnalyzeRequest>({
     mutationFn: analyzeTrip,
@@ -65,6 +68,15 @@ export default function App() {
 
   const fieldError = analysis.error?.field && FIELDS.includes(analysis.error.field.split(".")[0] as FieldName);
   const data = analysis.isPending ? null : (analysis.data ?? null);
+
+  // Routes first; the weather map loads after them and can fail on its own.
+  const heat = useQuery<HeatmapData, ApiError>({
+    queryKey: ["heatmap", data?.analysisId],
+    queryFn: () => fetchHeatmap(data!.analysisId),
+    enabled: !!data,
+    retry: false,
+    staleTime: Infinity,
+  });
 
   const examples = (
     <Stack spacing={1}>
@@ -145,12 +157,30 @@ export default function App() {
 
       <Box
         component="main"
-        sx={{ order: { xs: 1, md: 2 }, position: "relative", flex: { xs: "0 0 42dvh", md: "1 1 auto" }, minWidth: 0 }}
+        sx={{ order: { xs: 1, md: 2 }, position: "relative", flex: { xs: "0 0 52dvh", md: "1 1 auto" }, minWidth: 0 }}
       >
         <Suspense fallback={null}>
-          <MapView analysis={data} selectedId={selectedId} onSelect={setSelectedId} />
+          <MapView analysis={data} selectedId={selectedId} onSelect={setSelectedId} heatmap={heat.data ?? null} hour={hour} />
         </Suspense>
-        <Legend />
+        <Box
+          sx={{
+            position: "absolute", left: { xs: 6, sm: 12 }, right: { xs: 6, sm: 12 }, bottom: { xs: 6, sm: 12 },
+            display: "flex", flexDirection: "column", gap: { xs: 0.5, sm: 1 }, pointerEvents: "none", maxWidth: 760,
+          }}
+        >
+          <Legend />
+          {data && (
+            <HeatmapBar
+              key={data.analysisId}
+              channel={hour}
+              departure={data.departure}
+              hours={heat.data?.hours ?? 48}
+              status={heat.isError ? "error" : heat.data ? "ready" : "loading"}
+              error={heat.error?.message}
+              onRetry={() => heat.refetch()}
+            />
+          )}
+        </Box>
         {analysis.isPending && <MapNotice text="Finding routes and weather…" />}
         {analysis.isIdle && <MapNotice text="Routes appear here after an analysis." quiet />}
       </Box>
