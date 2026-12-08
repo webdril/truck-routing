@@ -181,3 +181,34 @@ test("pixels beyond the band are not drawn", () => {
   assert.ok(drawn(-105, 39.8)); // on the route
   assert.ok(!drawn(-104.0, 39.8)); // about 53 miles east of it
 });
+
+test("level boundaries are softened over about one pixel; every other pixel keeps its exact colour", () => {
+  const data = synthetic(); // wind 0, 10, 20, 30, 40 mph across the columns at hour 0: Low, Moderate and High
+  const f = buildField(data, LINE, 400);
+  const image = new Uint8ClampedArray(f.width * f.height * 4);
+  const lut = makeLut();
+  drawFrame(f, data, 0, image, lut);
+  const palette = new Set<string>();
+  for (let i = 0; i < lut.length; i += 4) palette.add(`${lut[i]},${lut[i + 1]},${lut[i + 2]}`);
+  const y = Math.floor(pixelOf(f, -104.5, 39.8).y);
+  let crossings = 0, blended = 0;
+  for (let x = 1; x < f.width - 1; x++) {
+    const k = f.slot[y * f.width + x];
+    if (k < 0) continue;
+    const level = Math.floor(f.scores[k]);
+    const levels = [-1, 1].map((dx) => f.slot[y * f.width + x + dx]).filter((m) => m >= 0).map((m) => Math.floor(f.scores[m]));
+    const o = (y * f.width + x) * 4;
+    const exact = palette.has(`${image[o]},${image[o + 1]},${image[o + 2]}`);
+    if (levels.some((l) => l !== level)) {
+      if (levels.some((l) => l > level)) crossings++;
+    } else {
+      // Away from boundaries (within this row and its column neighbours), colours are the legend shades.
+      const up = f.slot[(y - 1) * f.width + x], down = f.slot[(y + 1) * f.width + x];
+      const flat = [up, down].every((m) => m < 0 || Math.floor(f.scores[m]) === level);
+      if (flat) assert.ok(exact, `pixel ${x} away from a boundary changed colour`);
+    }
+    if (!exact) blended++;
+  }
+  assert.ok(crossings >= 2, "the row crosses Low to Moderate and Moderate to High");
+  assert.ok(blended >= crossings && blended <= 2 * crossings, `${blended} blended pixels for ${crossings} boundaries`);
+});

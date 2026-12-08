@@ -192,7 +192,7 @@ docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD"
   mcr.microsoft.com/playwright:v1.65.2-noble npx playwright test
 ```
 
-Measured in those tests on Chicago to Los Angeles: drawing one weather-map frame takes a median of about 1 ms and at most about 5 ms. The target was under 8 ms.
+Measured in those tests on Chicago to Los Angeles: drawing one weather-map frame takes a median of about 2 ms and at most about 6 ms. The target was under 8 ms.
 
 CI (`.github/workflows/ci.yml`) runs the backend tests, Django's deployment checks, the frontend unit tests, the type check and the Docker build.
 

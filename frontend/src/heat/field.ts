@@ -46,9 +46,13 @@ export type Field = {
   nbr: Uint32Array;
   wts: Float32Array;
   fade: Float32Array;
+  /** For each canvas pixel, its index in `pixels`, or -1 outside the band. */
+  slot: Int32Array;
+  /** Risk score of each band pixel in the last frame drawn. */
+  scores: Float32Array;
 };
 
-const LONG_SIDE = 320;
+export const LONG_SIDE = 480; // canvas pixels on the long side: 1.5x the first version; 560+ broke 8 ms per frame on Chicago to LA
 const EARTH_MILES = 24_901.46;
 const MILES_PER_DEG = 69.05;
 const SHADES = 32;
@@ -179,7 +183,15 @@ export function buildField(data: Pick<HeatmapData, "points" | "spacingMiles" | "
     width, height, x0, y0, x1, y1,
     coordinates: [[lonOf(x0), latOf(y0)], [lonOf(x1), latOf(y0)], [lonOf(x1), latOf(y1)], [lonOf(x0), latOf(y1)]],
     pixels: Uint32Array.from(pixels), nbr: Uint32Array.from(nbr), wts: Float32Array.from(wts), fade: Float32Array.from(fade),
+    slot: slotsFor(pixels, width * height),
+    scores: new Float32Array(pixels.length),
   };
+}
+
+function slotsFor(pixels: number[], size: number) {
+  const slot = new Int32Array(size).fill(-1);
+  pixels.forEach((p, k) => (slot[p] = k));
+  return slot;
 }
 
 /** Each point's values at a fractional hour, blending the two surrounding hours. NaN if missing. */
@@ -236,11 +248,16 @@ export function makeLut() {
 
 export type Scratch = ReturnType<typeof valuesAt>;
 
-/** Writes one frame into `image` (RGBA, width * height * 4). Pixels outside the band are never touched. */
+/**
+ * Writes one frame into `image` (RGBA, width * height * 4). Pixels outside the band are never touched.
+ * A second pass softens level boundaries over about one pixel: only pixels within half a pixel
+ * of a level change are blended towards the neighbouring level's colour, by how close the score is
+ * to the boundary. Values, levels and the colours inside each level are unchanged.
+ */
 export function drawFrame(field: Field, data: HeatmapData, hour: number, image: Uint8ClampedArray, lut: Uint8ClampedArray, scratch?: Scratch) {
   const v = valuesAt(data, hour, scratch);
   const { wind, rain, snow } = v;
-  const { pixels, nbr, wts, fade } = field;
+  const { pixels, nbr, wts, fade, slot, scores, width } = field;
   const t = data.thresholds;
   const maxIndex = lut.length / 4 - 1;
   for (let k = 0; k < pixels.length; k++) {
@@ -255,6 +272,7 @@ export function drawFrame(field: Field, data: HeatmapData, hour: number, image: 
       s += weight * snow[p];
     }
     const score = riskScore(w, r, s, t);
+    scores[k] = score;
     const dst = pixels[k] * 4;
     if (Number.isNaN(score)) {
       image[dst + 3] = 0;
@@ -265,6 +283,41 @@ export function drawFrame(field: Field, data: HeatmapData, hour: number, image: 
     image[dst + 1] = lut[li + 1];
     image[dst + 2] = lut[li + 2];
     image[dst + 3] = lut[li + 3] * fade[k];
+  }
+
+  const last = slot.length;
+  for (let k = 0; k < pixels.length; k++) {
+    const s = scores[k];
+    if (Number.isNaN(s)) continue;
+    const level = Math.floor(s);
+    const p = pixels[k];
+    const x = p % width;
+    let other = -1, gradient = 0;
+    // Neighbours left, right, up and down.
+    for (let n = 0; n < 4; n++) {
+      const q = n === 0 ? (x > 0 ? p - 1 : -1) : n === 1 ? (x < width - 1 ? p + 1 : -1) : n === 2 ? p - width : p + width;
+      if (q < 0 || q >= last) continue;
+      const m = slot[q];
+      if (m < 0) continue;
+      const sn = scores[m];
+      if (Number.isNaN(sn)) continue;
+      const d = Math.abs(sn - s);
+      if (d > gradient) gradient = d;
+      const ln = Math.floor(sn);
+      if (ln !== level && (other < 0 || Math.abs(ln - level) < Math.abs(other - level))) other = ln;
+    }
+    if (other < 0) continue;
+    const boundary = other > level ? level + 1 : level; // the score where this pixel's level ends
+    const distance = Math.abs(s - boundary) / gradient; // in pixels
+    if (distance >= 0.5) continue;
+    const f = 0.5 - distance; // share of the other level's colour: 0.5 on the boundary
+    const own = Math.min(maxIndex, Math.floor(s * SHADES)) * 4;
+    const near = (other > level ? other * SHADES : other * SHADES + SHADES - 1) * 4; // the other level's shade at the boundary
+    const dst = p * 4;
+    image[dst] = lut[own] + (lut[near] - lut[own]) * f;
+    image[dst + 1] = lut[own + 1] + (lut[near + 1] - lut[own + 1]) * f;
+    image[dst + 2] = lut[own + 2] + (lut[near + 2] - lut[own + 2]) * f;
+    image[dst + 3] = (lut[own + 3] + (lut[near + 3] - lut[own + 3]) * f) * fade[k];
   }
   return v;
 }
