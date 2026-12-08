@@ -264,6 +264,15 @@ Milestone 0 is **closed** (2026-12-07). Every [VERIFY] item is answered. Short t
 - Time zones come from coordinates offline with `tzfpy` (no network, 4.8 MB). `tzdata` is pinned so `zoneinfo` works in the slim image.
 - Live runs (42,000 lb, 08:00 next day): Chicago to Indianapolis needed one avoid-area call for its third route; Dallas to Denver and Chicago to Los Angeles got three from the first call. Chicago to Los Angeles at 10 miles is 629 checkpoints and 583 weather cells, fetched in about 4.5 s.
 
+## Milestone 4 decisions (2026-12-08)
+
+- `/api/places` results include `timeZone` (from `tzfpy`), so the form shows the origin's zone beside the departure field without another endpoint.
+- Example trip buttons fill the form with tomorrow 08:00 at the origin and run the analysis at once (one click for a reviewer).
+- Risk colours: Low blue, Moderate amber, High orange, Severe red, No Travel near-black purple. Lightness falls as risk rises, so the order holds for red-green colour blindness; every colour also has a text label.
+- The map is created once; route lines, risk segments and checkpoints are GeoJSON sources updated with `setData`. Checkpoints are drawn for the selected route only. An invisible `heatmap-slot` layer marks where milestone 5's canvas layer goes: above the base map, below route lines and labels.
+- Browser tests (`frontend/e2e`, Playwright) answer every API call from saved real analyze responses and use no provider quota. Run them in `mcr.microsoft.com/playwright:v1.65.2-noble` with `--network host` (WSL lacks Chromium's system libraries). Only the `e2e` build mode exposes the map to tests; the production bundle does not contain it.
+- `spikes/corridor_weather.py` scans about 65 corridor points for 4 days in one Open-Meteo request to find real risky trips for demos.
+
 ## Milestones (about 16 hours)
 
 | # | Work | Hours | Done when |
