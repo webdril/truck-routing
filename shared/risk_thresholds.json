@@ -1,0 +1,145 @@
+{
+ "description": "effective_thresholds(load) for every load in risk_cases.json, as the API sends them. tests/domain/test_risk.py checks this file against the Python code; the TypeScript tests use it.",
+ "byLoad": {
+  "1": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 45,
+    "no_travel": 55
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "10000": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 45,
+    "no_travel": 55
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "30000": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 45,
+    "no_travel": 55
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "30001": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 45,
+    "no_travel": 45
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "40000": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 45,
+    "no_travel": 45
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "40001": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 35,
+    "no_travel": 45
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  },
+  "45000": {
+   "wind": {
+    "moderate": 25,
+    "high": 35,
+    "severe": 35,
+    "no_travel": 45
+   },
+   "rain": {
+    "moderate": 0.1,
+    "high": 0.25,
+    "severe": 0.5,
+    "no_travel_above": 1.0
+   },
+   "snow": {
+    "moderate": 0.5,
+    "high": 1.0,
+    "severe": 2.0,
+    "no_travel_above": 3.0
+   }
+  }
+ }
+}

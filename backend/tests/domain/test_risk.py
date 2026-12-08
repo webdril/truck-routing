@@ -60,3 +60,11 @@ def test_effective_thresholds_reflect_load():
     assert heavy["wind"]["severe"] == 35
     assert light["wind"]["severe"] == 45
     assert light["rain"] == {"moderate": 0.10, "high": 0.25, "severe": 0.50, "no_travel_above": 1.00}
+
+
+def test_shared_thresholds_file_matches_python():
+    from domain.risk import effective_thresholds
+    shared = json.loads((pathlib.Path(__file__).parents[3] / "shared" / "risk_thresholds.json").read_text())["byLoad"]
+    assert {int(k) for k in shared} == {c["load"] for c in CASES}
+    for load, thresholds in shared.items():
+        assert thresholds == effective_thresholds(int(load))
