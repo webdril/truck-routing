@@ -65,10 +65,11 @@ Needs Python 3.12 and Node 24. Uses the same `.env` as above.
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
-# Terminal 1: the API on port 8000 (no database or migrations needed)
+# Terminal 1: the API on port 8000 (no database or migrations needed).
+# The frontend's dev proxy calls it as 127.0.0.1, so allow that host too.
 cd backend
 set -a; . ../.env; set +a
-DEBUG=1 ../.venv/bin/python manage.py runserver
+DEBUG=1 ALLOWED_HOSTS=localhost,127.0.0.1 ../.venv/bin/python manage.py runserver
 
 # Terminal 2: the frontend on port 5173, which forwards /api to port 8000
 cd frontend
