@@ -151,3 +151,20 @@ def test_missing_field_and_bad_json():
 def test_analyze_rate_limit(net):
     statuses = [post({"origin": CHICAGO}, HTTP_X_FORWARDED_FOR="203.0.113.8").status_code for _ in range(11)]
     assert statuses[:10] == [400] * 10 and statuses[10] == 429
+
+
+def test_departure_plus_duration_shown_equals_arrival_shown(net):
+    # HERE durations have seconds (e.g. 9 h 4 min 40 s); every displayed time rounds half up to the
+    # minute, so the arithmetic a driver does on screen adds up. Weather uses the exact times.
+    data = post(payload()).json()
+    dep_local = datetime.fromisoformat(data["departure"]["local"])
+    dep_utc = datetime.fromisoformat(data["departure"]["utc"].replace("Z", "+00:00"))
+    seconds_seen = set()
+    for route in data["routes"]:
+        shown = (datetime.fromisoformat(route["arrival"]["local"]) - dep_local).total_seconds() / 60
+        assert shown == (route["durationSeconds"] / 60 + 0.5) // 1, route["name"]
+        for cp in route["checkpoints"]:
+            exact = (datetime.fromisoformat(cp["eta"]["utc"].replace("Z", "+00:00")) - dep_utc).total_seconds()
+            seconds_seen.add(exact % 60)
+            assert (datetime.fromisoformat(cp["eta"]["local"]) - dep_local).total_seconds() / 60 == (exact / 60 + 0.5) // 1
+    assert len(seconds_seen) > 10  # the ETAs really have seconds, so rounding was exercised

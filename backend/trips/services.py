@@ -13,7 +13,7 @@ from tzfpy import get_tz
 
 from domain.eta import elapsed_seconds, forecast_window, local_to_utc, to_local, weather_at
 from domain.heatmap import band_grid, thin
-from domain.ranking import CheckpointRisk, RouteInput, rank
+from domain.ranking import CheckpointRisk, RouteInput, display_minutes, rank
 from domain.risk import Level, classify, effective_thresholds
 from domain.routes import MAX_ROUTES, Candidate, fallback_boxes, pick
 from domain.sampling import M_PER_MILE, cumulative_m, haversine_m, place_checkpoints, simplify_indices
@@ -78,14 +78,22 @@ def forecast_last_hour(now):
         + timedelta(days=FORECAST_DAYS) - timedelta(hours=1)
 
 
+def _display_minute(dt_utc):
+    """Nearest whole minute, rounding half up, for display only."""
+    whole = dt_utc.replace(second=0, microsecond=0)
+    return whole + timedelta(minutes=display_minutes((dt_utc - whole).total_seconds()))
+
+
 def _time(dt_utc, zone):
-    local, abbr = to_local(dt_utc, zone)
+    """`utc` keeps the exact second; `local` is rounded to the minute for display, the same way
+    durations are, so departure plus the duration shown equals the arrival shown."""
+    local, abbr = to_local(_display_minute(dt_utc), zone)
     return {"utc": dt_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "local": local.isoformat(timespec="minutes"), "timeZone": zone, "abbreviation": abbr}
 
 
 def _local_text(dt_utc, zone):
-    local, abbr = to_local(dt_utc, zone)
+    local, abbr = to_local(_display_minute(dt_utc), zone)
     return f"{local:%a %b %-d, %H:%M} {abbr}"
 
 

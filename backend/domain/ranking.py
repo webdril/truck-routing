@@ -1,5 +1,6 @@
 """Route summaries, ranking and the recommendation reason. Pure: no I/O, no clock."""
 
+import math
 from dataclasses import dataclass, field
 
 from .risk import Level
@@ -77,19 +78,31 @@ def _num(miles):
     return f"{r:g}" if r == int(r) else f"{r:.1f}"
 
 
-def _duration(seconds):
-    minutes = round(abs(seconds) / 60)
+def display_minutes(seconds):
+    """Whole minutes for display, rounding half up. Every time shown (durations, arrivals, ETAs)
+    uses this, so departure plus the duration shown equals the arrival shown. Exact seconds are
+    kept for weather matching."""
+    return math.floor(seconds / 60 + 0.5)
+
+
+def _duration_text(minutes):
+    minutes = abs(minutes)
     hours, mins = divmod(minutes, 60)
     if not hours:
         return f"{mins} minutes" if mins != 1 else "1 minute"
     return f"{hours} h {mins} min" if mins else f"{hours} h"
 
 
+def _minutes_apart(winner, other):
+    """Difference between the two durations as shown, not the rounded exact difference."""
+    return display_minutes(winner.duration_s) - display_minutes(other.duration_s)
+
+
 def _time_note(winner, other):
-    diff = winner.duration_s - other.duration_s
-    if round(abs(diff) / 60) == 0:
+    diff = _minutes_apart(winner, other)
+    if diff == 0:
         return ""
-    return f" Adds {_duration(diff)}." if diff > 0 else f" Saves {_duration(diff)}."
+    return f" Adds {_duration_text(diff)}." if diff > 0 else f" Saves {_duration_text(diff)}."
 
 
 def _reason(winner, runner_up):
@@ -105,8 +118,8 @@ def _reason(winner, runner_up):
     if w[2] != r[2]:
         return (f"Average risk {w[2]:.2f}, against {r[2]:.2f} on {runner_up.name}."
                 f"{_time_note(winner, runner_up)}")
-    if w[3] != r[3]:
-        return f"Same risk as {runner_up.name}. {_duration(r[3] - w[3])} faster."
+    if _minutes_apart(runner_up, winner) > 0:
+        return f"Same risk as {runner_up.name}. {_duration_text(_minutes_apart(runner_up, winner))} faster."
     return f"Same risk and time as {runner_up.name}."
 
 

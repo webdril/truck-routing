@@ -95,3 +95,19 @@ def test_full_order_of_three():
     b = route("B", 70, (H, 5), (L, 95))
     c = route("C", 50, (S, 50), (L, 50))
     assert [s.name for s in rank([a, b, c]).ordered] == ["Route B", "Route A", "Route C"]
+
+
+def test_time_in_the_reason_matches_the_rounded_durations_shown():
+    # 9 h 4 min 40 s shows as 9 h 5 min and 9 h 46 min 20 s as 9 h 46 min: 41 minutes apart on screen,
+    # although the exact difference (41 min 40 s) would round to 42.
+    a = RouteInput("a", "Route A", 9 * 3600 + 4 * 60 + 40, [CheckpointRisk(Level.SEVERE, 10)])
+    b = RouteInput("b", "Route B", 9 * 3600 + 46 * 60 + 20, [CheckpointRisk(Level.LOW, 10)])
+    assert rank([a, b]).reason == "0 Severe miles, against 10 on Route A. Adds 41 minutes."
+
+
+def test_durations_equal_to_the_minute_are_not_called_faster():
+    a = RouteInput("a", "Route A", 9 * 3600 + 4 * 60 + 40, [CheckpointRisk(Level.LOW, 10)])
+    b = RouteInput("b", "Route B", 9 * 3600 + 4 * 60 + 50, [CheckpointRisk(Level.LOW, 10)])
+    result = rank([a, b])
+    assert result.recommended.route_id == "a"
+    assert result.reason == "Same risk and time as Route B."
