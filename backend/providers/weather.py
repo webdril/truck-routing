@@ -106,12 +106,6 @@ class CachedWeather:
     def _key(cell, start_utc, end_utc):
         return f"wx:{cell[0]:.2f},{cell[1]:.2f}:{_hour(start_utc)}/{_hour(end_utc)}"
 
-    def cached(self, points, start_utc, end_utc):
-        """{point: HourlySeries} for the points whose cell is already cached; fetches nothing."""
-        keys = {p: self._key(cell_of(p), start_utc, end_utc) for p in points}
-        found = self._cache.get_many(list(set(keys.values())))
-        return {p: found[k] for p, k in keys.items() if k in found}
-
     def for_points(self, points, start_utc, end_utc):
         """({point: HourlySeries}, stats)."""
         cells = sorted({cell_of(p) for p in points})

@@ -5,6 +5,7 @@ these scales and fast enough to run on every heatmap request.
 """
 
 import math
+from typing import NamedTuple
 
 MILES_PER_DEG_LAT = 69.05
 START_SPACING_MILES = 8.0
@@ -42,9 +43,6 @@ class _Near:
                         return True
         return False
 
-    def add(self, p):
-        self.buckets.setdefault(self._key(p), []).append(p)
-
 
 def _densify(line, step_miles):
     out = [line[0]]
@@ -54,9 +52,19 @@ def _densify(line, step_miles):
     return out
 
 
+class Grid(NamedTuple):
+    points: list  # [(lat, lon)], each at (south + row * dlat, west + col * dlon)
+    spacing: float  # miles
+    south: float
+    west: float
+    dlat: float
+    dlon: float
+
+
 def band_grid(lines, band_miles=40, max_points=200):
     """A regular grid covering everything within `band_miles` of any line [(lat, lon)], with the
-    finest spacing (from 8 miles up) that stays within `max_points`. Returns (points, spacing)."""
+    finest spacing (from 8 miles up) that stays within `max_points`. The points lie on a regular
+    lat/lon lattice, so the browser can interpolate cell by cell."""
     dense = [p for line in lines for p in _densify(line, 2.0)]
     near = _Near(dense, band_miles)
     south = min(p[0] for p in dense) - band_miles / MILES_PER_DEG_LAT
@@ -85,16 +93,6 @@ def band_grid(lines, band_miles=40, max_points=200):
                 if len(points) > max_points:
                     break
             if len(points) <= max_points:
-                return points, spacing
+                return Grid(points, spacing, south, west, dlat, dlon)
         spacing *= SPACING_STEP
 
-
-def thin(candidates, existing, min_miles):
-    """Candidates at least `min_miles` from every existing point and from each other, in order."""
-    near = _Near(existing, min_miles)
-    kept = []
-    for p in candidates:
-        if not near.any_within(p):
-            kept.append(p)
-            near.add(p)
-    return kept

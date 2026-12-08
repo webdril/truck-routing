@@ -31,8 +31,12 @@ def test_heatmap_covers_49_hours_on_a_capped_grid(net):
     assert data["stats"]["gridPoints"] <= 200
     assert data["stats"]["weatherLocationsFetched"] <= 200
     assert sum(net.weather.batches) - fetched_by_analysis == data["stats"]["weatherLocationsFetched"]
-    assert data["stats"]["routePoints"] > 0  # checkpoint cells reused from the analysis
     assert data["thresholds"] == analysis["thresholds"]
+    lat = data["lattice"]
+    assert lat["count"] == data["stats"]["gridPoints"]
+    for lon, la in data["points"][:lat["count"]]:
+        r, c = (la - lat["south"]) / lat["dLat"], (lon - lat["west"]) / lat["dLon"]
+        assert abs(r - round(r)) < 0.01 and abs(c - round(c)) < 0.01  # points are rounded to 4 decimals
 
 
 @pytest.mark.parametrize("hour", [0, 13, 48])

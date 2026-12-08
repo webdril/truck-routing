@@ -1,6 +1,6 @@
 import pytest
 
-from domain.heatmap import band_grid, miles_between, thin
+from domain.heatmap import band_grid, miles_between
 
 CHI_INDY = [(41.88, -87.63), (41.0, -87.2), (39.77, -86.16)]
 CHI_LA = [(41.88, -87.63), (41.1, -100.8), (39.7, -105.0), (36.1, -115.2), (34.05, -118.24)]
@@ -21,14 +21,14 @@ def test_miles_between_known_distance():
 
 @pytest.mark.parametrize("line", [CHI_INDY, CHI_LA])
 def test_grid_stays_in_the_band_and_under_the_cap(line):
-    points, spacing = band_grid([line], band_miles=40, max_points=200)
+    points, spacing, *_ = band_grid([line], band_miles=40, max_points=200)
     assert 0 < len(points) <= 200
     assert all(min_to_line(p, line) <= 40 + 1 for p in points)
     assert spacing >= 8
 
 
 def test_short_trip_gets_a_fine_grid_on_both_sides():
-    points, spacing = band_grid([CHI_INDY], band_miles=40, max_points=200)
+    points, spacing, *_ = band_grid([CHI_INDY], band_miles=40, max_points=200)
     assert spacing < 15
     # Points on both sides of the line, near the band edge.
     assert max(min_to_line(p, CHI_INDY) for p in points) > 30
@@ -36,19 +36,19 @@ def test_short_trip_gets_a_fine_grid_on_both_sides():
 
 
 def test_long_trip_widens_the_spacing():
-    _, short = band_grid([CHI_INDY], band_miles=40, max_points=200)
-    _, long = band_grid([CHI_LA], band_miles=40, max_points=200)
+    short = band_grid([CHI_INDY], band_miles=40, max_points=200).spacing
+    long = band_grid([CHI_LA], band_miles=40, max_points=200).spacing
     assert long > 2 * short
 
 
 def test_several_routes_share_one_band():
     north = [(41.88, -87.63), (41.6, -86.5), (39.77, -86.16)]
-    points, _ = band_grid([CHI_INDY, north], band_miles=40, max_points=200)
+    points = band_grid([CHI_INDY, north], band_miles=40, max_points=200).points
     assert len(points) <= 200
 
 
-def test_thin_keeps_points_apart_from_each_other_and_from_existing():
-    existing = [(40.0, -90.0)]
-    candidates = [(40.0, -90.0), (40.05, -90.0), (40.5, -90.0), (40.52, -90.0), (41.0, -90.0)]
-    kept = thin(candidates, existing, min_miles=10)
-    assert kept == [(40.5, -90.0), (41.0, -90.0)]
+def test_points_lie_on_a_regular_lattice():
+    g = band_grid([CHI_LA], band_miles=40, max_points=200)
+    for lat, lon in g.points:
+        r, c = (lat - g.south) / g.dlat, (lon - g.west) / g.dlon
+        assert abs(r - round(r)) < 1e-9 and abs(c - round(c)) < 1e-9
