@@ -87,8 +87,15 @@ TIME_ZONE = "UTC"
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    # Every log line passes through one handler, which removes the HERE key.
+    "filters": {"redact": {"()": "config.log_filters.RedactSecrets"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["redact"]}},
     "root": {"handlers": ["console"], "level": "INFO"},
-    # httpx logs full request URLs at INFO, and HERE URLs carry the API key.
-    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
+    "loggers": {
+        # Django's default handlers would bypass the filter (its console handler prints in DEBUG).
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        # httpx logs full request URLs at INFO, and HERE URLs carry the API key.
+        "httpx": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+    },
 }
