@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { Box, Button, Divider, Paper, Stack, Typography } from "@mui/material";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, analyzeTrip, fetchHeatmap, type Analysis, type AnalyzeRequest, type HeatmapData, type Place } from "./api";
-import { tomorrowAt } from "./format";
+import { cityOf, pounds, tomorrowAt, zoneAbbreviation } from "./format";
 import { HourChannel } from "./heat/hour.ts";
 import HeatmapBar from "./HeatmapBar";
 import Legend from "./Legend";
@@ -37,7 +37,9 @@ export default function App() {
   const [values, setValues] = useState<FormValues>(EMPTY_FORM);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const resultsRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // After an analysis the form folds into a one-line summary, so results start at the top.
+  const [formOpen, setFormOpen] = useState(true);
   const [hour] = useState(() => new HourChannel());
 
   const analysis = useMutation<Analysis, ApiError, AnalyzeRequest>({
@@ -46,7 +48,10 @@ export default function App() {
     onError: (err) => {
       // A server error about one field is shown beside that field, like client-side checks.
       const field = err.field?.split(".")[0] as FieldName | undefined;
-      if (field && FIELDS.includes(field)) setErrors({ [field]: err.message });
+      if (field && FIELDS.includes(field)) {
+        setErrors({ [field]: err.message });
+        setFormOpen(true);
+      }
     },
   });
 
@@ -55,9 +60,9 @@ export default function App() {
     setErrors(found);
     if (Object.keys(found).length) return;
     setSelectedId(null);
+    setFormOpen(false);
     analysis.mutate(toRequest(v));
-    // On a phone the results are below the form; bring them into view.
-    requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    panelRef.current?.scrollTo({ top: 0 });
   }
 
   function runExample(ex: (typeof EXAMPLES)[number]) {
@@ -100,6 +105,7 @@ export default function App() {
     <Box sx={{ height: "100dvh", display: "flex", flexDirection: { xs: "column", md: "row" }, overflow: "hidden" }}>
       <Box
         component="aside"
+        ref={panelRef}
         sx={{
           order: { xs: 2, md: 1 },
           flex: { xs: "1 1 auto", md: "0 0 400px" },
@@ -111,17 +117,30 @@ export default function App() {
           borderColor: { xs: "divider", md: "divider" },
         }}
       >
-        <Box sx={{ px: 2.5, pt: { xs: 2, md: 3 }, pb: 3 }}>
-          <Box component="header" sx={{ mb: 2.5 }}>
-            <Typography variant="h6" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.01em", lineHeight: 1.2 }}>
-              Weather-Aware Truck Routing
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Compare up to three truck routes by forecast wind, rain and snow along the way.
-            </Typography>
+        <Box sx={{ px: 2.5, pt: { xs: 1.5, md: formOpen ? 3 : 2 }, pb: 3 }}>
+          <Box component="header" sx={{ mb: formOpen ? 2.5 : 1 }}>
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+              <Typography variant="h6" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.01em", lineHeight: 1.2, fontSize: formOpen ? undefined : 17 }}>
+                Weather-Aware Truck Routing
+              </Typography>
+              {!formOpen && <Button size="small" variant="outlined" onClick={() => setFormOpen(true)} sx={{ flexShrink: 0, py: 0.25 }}>Edit trip</Button>}
+            </Box>
+            {formOpen && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                Compare up to three truck routes by forecast wind, rain and snow along the way.
+              </Typography>
+            )}
           </Box>
 
-          <TripForm
+          {!formOpen && <TripSummary values={values} />}
+
+          {formOpen && data && (
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
+              <Typography variant="subtitle2">Edit trip</Typography>
+              <Button size="small" onClick={() => setFormOpen(false)}>Back to results</Button>
+            </Box>
+          )}
+          {formOpen && <TripForm
             values={values}
             errors={errors}
             busy={analysis.isPending}
@@ -134,11 +153,11 @@ export default function App() {
               });
             }}
             onSubmit={() => run(values)}
-          />
+          />}
 
-          <Divider sx={{ my: 3 }} />
+          {formOpen && <Divider sx={{ my: 3 }} />}
 
-          <Box ref={resultsRef} sx={{ scrollMarginTop: 16 }} aria-live="polite">
+          <Box aria-live="polite">
             {analysis.isPending && <LoadingState />}
             {analysis.isError && !fieldError && (
               <ErrorState message={analysis.error.message} onRetry={() => analysis.variables && analysis.mutate(analysis.variables)} />
@@ -163,6 +182,7 @@ export default function App() {
           <MapView analysis={data} selectedId={selectedId} onSelect={setSelectedId} heatmap={heat.data ?? null} hour={hour} />
         </Suspense>
         <Box
+          data-map-overlay
           sx={{
             position: "absolute", left: { xs: 6, sm: 12 }, right: { xs: 6, sm: 12 }, bottom: { xs: 6, sm: 12 },
             display: "flex", flexDirection: "column", gap: { xs: 0.5, sm: 1 }, pointerEvents: "none", maxWidth: 760,
@@ -198,6 +218,29 @@ function MapNotice({ text, quiet }: { text: string; quiet?: boolean }) {
       }}
     >
       <Typography variant="body2" sx={{ fontWeight: quiet ? 400 : 600, color: quiet ? "text.secondary" : "text.primary" }}>{text}</Typography>
+    </Paper>
+  );
+}
+
+/** The submitted trip on one line; "Edit trip" beside the title reopens the form with the same values. */
+function TripSummary({ values }: { values: FormValues }) {
+  const zone = values.origin?.timeZone;
+  const [date, time] = values.departure.split("T");
+  const [y, m, d] = date.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const load = Number(values.loadLb);
+  const short = [
+    `${cityOf(values.origin?.label ?? "")} → ${cityOf(values.destination?.label ?? "")}`,
+    `${day}, ${time}${zone ? ` ${zoneAbbreviation(zone, values.departure)}` : ""}`,
+    `${+(load / 1000).toFixed(1)}k lb`,
+    `${values.intervalMiles} mi`,
+  ].join(" · ");
+  const full = `${values.origin?.label} to ${values.destination?.label}, departing ${values.departure.replace("T", " ")} local time, ${pounds(load)} lb cargo, checkpoints every ${values.intervalMiles} miles`;
+  return (
+    <Paper variant="outlined" sx={{ px: 1.25, py: 0.6, mb: 1.25, bgcolor: "grey.50" }}>
+      <Typography noWrap title={full} aria-label={full} sx={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }} data-testid="trip-summary">
+        {short}
+      </Typography>
     </Paper>
   );
 }

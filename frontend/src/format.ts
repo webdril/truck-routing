@@ -27,8 +27,10 @@ export function shortDayClock(t: TimeInfo) {
   return `${p.weekday} ${p.time} ${t.abbreviation}`;
 }
 
+/** "9 h 5 min". Rounds half up to the minute, like every time the server displays, so
+ * departure plus the duration shown equals the arrival shown. */
 export function duration(seconds: number) {
-  const minutes = Math.round(seconds / 60);
+  const minutes = Math.floor(seconds / 60 + 0.5);
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   if (!h) return `${m} min`;
@@ -39,6 +41,18 @@ export function miles(n: number) {
   if (n === 0) return "0";
   return n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString("en-US");
 }
+
+/** Miles at a risk level, to 0.1 like the ranking, so the reason can be checked against them. */
+export function levelMiles(n: number) {
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? r.toLocaleString("en-US") : r.toLocaleString("en-US", { minimumFractionDigits: 1 });
+}
+
+/** "Chicago, IL" from "Chicago, IL, United States": every place is in the US. */
+export const shortLabel = (label: string) => label.replace(/, United States$/, "");
+
+/** "Chicago" from "Chicago, IL, United States". */
+export const cityOf = (label: string) => label.split(",")[0].trim();
 
 export function pounds(n: number) {
   return Math.round(n).toLocaleString("en-US");
