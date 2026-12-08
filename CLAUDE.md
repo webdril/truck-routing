@@ -282,6 +282,13 @@ Milestone 0 is **closed** (2026-12-07). Every [VERIFY] item is answered. Short t
 - Other routes are coloured by risk too, thinner and fainter. Each route has a map label (letter, time, "Recommended"), placed away from other routes and other labels.
 - Drawing cost on Chicago to Los Angeles (Playwright, software WebGL): median 0.9 ms per frame, worst 4.3 to 5.2 ms over 240 frames; dragging makes no network requests.
 
+## Laptop review fixes (2026-12-08)
+
+- Displayed times round half up to the minute everywhere (`domain.ranking.display_minutes`): durations, arrivals, checkpoint ETAs and the minutes in the recommendation reason (the difference between the two durations as shown). `utc` values keep exact seconds and weather matching uses exact times. Before this, local times were truncated, so 08:00 + 9 h 5 min could show 17:04.
+- After an analysis the form folds into a one-line trip summary with "Edit trip" beside the title; it reopens with the same values, and reopens by itself when the server reports a field error. Example buttons still fill the form and run.
+- Route cards show Moderate, High, Severe and No Travel miles (to 0.1, as ranked) and average risk on the 0 to 4 scale, so the reason can be checked on the cards. Only the selected card adds the worst checkpoint and notices. Three cards fit at 1366 x 650 and 1366 x 768.
+- Route labels are placed in screen space by `frontend/src/labels.ts`: on screen, above the legend and slider, clear of each other and of every route line. MapLibre's own collision handling hid labels instead of moving them. The browser tests check all three sizes (1440 x 900, 1366 x 650, 390 x 844) for overlay, route and label overlap.
+
 ## Milestones (about 16 hours)
 
 | # | Work | Hours | Done when |
