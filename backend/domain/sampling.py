@@ -119,13 +119,9 @@ def place_checkpoints(points, provider_length_m, interval_miles):
     return result
 
 
-def simplify(points, tolerance_deg):
-    """Douglas-Peucker in degrees. Only for drawing; never measure along the result."""
-    return [points[i] for i in simplify_indices(points, tolerance_deg)]
-
-
 def simplify_indices(points, tolerance_deg):
-    """Indices of the points Douglas-Peucker keeps, so callers can look up distances on the full line."""
+    """Douglas-Peucker in degrees, for drawing only. Returns the indices of the points kept, so
+    callers can look up distances on the full line rather than measure along the simplified one."""
     if len(points) < 3:
         return list(range(len(points)))
     keep = [False] * len(points)

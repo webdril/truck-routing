@@ -30,9 +30,7 @@ class Assessment:
     level: Level | None  # None means Unknown: weather was missing
     cause: str  # "wind", "rain", "snow" or "missing"
     load_rule_applied: bool
-    wind_level: Level | None = None
-    rain_level: Level | None = None
-    snow_level: Level | None = None
+    wind_level: Level | None = None  # after the load rules, even when rain or snow is the cause
 
 
 def _banded(value, bands, no_travel_above=None):
@@ -63,8 +61,7 @@ def classify(wind_mph, rain_in, snow_in, load_lb):
     snow = _banded(snow_in, SNOW_IN, SNOW_NO_TRAVEL_ABOVE)
     # max() keeps the first of equal levels, so ties report wind, then rain, then snow.
     level, cause = max(((wind, "wind"), (rain, "rain"), (snow, "snow")), key=lambda p: p[0])
-    return Assessment(level=level, cause=cause, load_rule_applied=raised and cause == "wind",
-                      wind_level=wind, rain_level=rain, snow_level=snow)
+    return Assessment(level=level, cause=cause, load_rule_applied=raised and cause == "wind", wind_level=wind)
 
 
 def effective_thresholds(load_lb):

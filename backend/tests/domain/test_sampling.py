@@ -77,15 +77,15 @@ def test_place_checkpoints_on_real_route():
 
 
 def test_simplify_keeps_ends_and_corners_and_drops_collinear_points():
-    from domain.sampling import simplify
+    from domain.sampling import simplify_indices
     straight = [(40.0, -90.0 + i * 0.001) for i in range(101)]
     corner = straight + [(40.0 + i * 0.001, -89.9) for i in range(1, 51)]
-    out = simplify(corner, tolerance_deg=0.0001)
+    out = [corner[i] for i in simplify_indices(corner, tolerance_deg=0.0001)]
     assert out == [(40.0, -90.0), (40.0, -89.9), corner[-1]]
 
 
 def test_simplify_keeps_bends_bigger_than_tolerance():
-    from domain.sampling import simplify
+    from domain.sampling import simplify_indices
     line = [(40.0, -90.0), (40.001, -89.99), (40.0, -89.98)]
-    assert simplify(line, tolerance_deg=0.0005) == line
-    assert simplify(line, tolerance_deg=0.002) == [line[0], line[-1]]
+    assert simplify_indices(line, tolerance_deg=0.0005) == [0, 1, 2]
+    assert simplify_indices(line, tolerance_deg=0.002) == [0, 2]

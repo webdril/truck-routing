@@ -48,9 +48,6 @@ export function levelMiles(n: number) {
   return Number.isInteger(r) ? r.toLocaleString("en-US") : r.toLocaleString("en-US", { minimumFractionDigits: 1 });
 }
 
-/** "Chicago, IL" from "Chicago, IL, United States": every place is in the US. */
-export const shortLabel = (label: string) => label.replace(/, United States$/, "");
-
 /** "Chicago" from "Chicago, IL, United States". */
 export const cityOf = (label: string) => label.split(",")[0].trim();
 
