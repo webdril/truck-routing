@@ -210,4 +210,13 @@ CI (`.github/workflows/ci.yml`) runs the backend tests, Django's deployment chec
 
 The code in this repository was written with Claude Code, Anthropic's coding agent, working from a written specification: [CLAUDE.md](CLAUDE.md). The specification sets out the brief's rules, the decisions made along the way and the milestones. Claude Code wrote the code, tests and documentation milestone by milestone, ran the tests, and checked the interface in a real browser with Playwright.
 
-> **TODO (Emeka):** describe in your own words the decisions you made, how you reviewed the code, and what you tested yourself.
+I used Claude to turn the brief into a written spec, and Claude Code to build it one milestone at a time. I checked the results of each milestone before starting the next.
+
+**Decisions.** The brief left some cases open. I went with these, and can explain each one:
+- A route with any No Travel stretch is never recommended while a safer one exists.
+- Truck speed is capped at 65 mph, because HERE's first result averaged 68 mph, which looked too fast for a loaded truck and would have matched checkpoints to the wrong hour of weather.
+- Rain or snow exactly on a shared threshold counts as the higher risk level.
+
+**Testing.** I deployed the app to my own Azure VM and tested it there on my laptop, and opened it on my phone over mobile data. I ran real trips, changed dates, and used the forecast slider. That led to changes: I couldn't tell the example trips were clickable, so they were redesigned and moved to the top. Testing on my laptop also showed that the results were hidden below the form, and that one arrival time was a minute off.
+
+**Review.** I read the risk, ranking and arrival-time code (`risk.py`, `ranking.py` and `eta.py`) and checked it against the brief. AI also helped me review the finished code against the brief, which found a broken test command and missing checkpoints on the unselected routes. Both were fixed.
