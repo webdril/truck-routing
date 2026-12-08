@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import maplibregl, { type CanvasSource, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
+import maplibregl, { type CanvasSource, type GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Analysis, Checkpoint, Route } from "./api";
-import { bounds, riskSegments } from "./geo";
+import { bounds, otherCheckpointsMinZoom, riskSegments } from "./geo";
 import { placeLabels, type Box, type Pt, type Side } from "./labels.ts";
 import { dayClock, duration, miles } from "./format";
 import { buildField, drawFrame, makeLut, type Field, type HeatmapData, type Scratch } from "./heat/field.ts";
@@ -18,7 +18,7 @@ const EMPTY: GeoJSONFeatureCollection = { type: "FeatureCollection", features: [
 
 /** The heatmap layer goes just below this invisible layer: above the base map, below every route and label. */
 export const HEATMAP_SLOT = "heatmap-slot";
-const INTERACTIVE = ["checkpoints", "route-labels", "routes-hit"];
+const INTERACTIVE = ["checkpoints", "checkpoints-other", "route-labels", "routes-hit"];
 const IS_E2E = import.meta.env.MODE === "e2e";
 
 type Props = {
@@ -35,6 +35,8 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  // A click on another route's checkpoint selects that route, then opens its popup after redrawing.
+  const pendingPopup = useRef<{ route: string; index: number } | null>(null);
   const heatRef = useRef<Heat | null>(null);
   const latest = useRef({ analysis, onSelect, selectedId });
   const [ready, setReady] = useState(false);
@@ -89,7 +91,12 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
     const near = (p: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] => [[p.x - 6, p.y - 6], [p.x + 6, p.y + 6]];
     map.on("click", (e) => {
       const cp = map.queryRenderedFeatures(near(e.point), { layers: ["checkpoints"] })[0];
-      if (cp) return openPopup(map, cp);
+      if (cp) return openPopup(map, popupRef, latest.current.analysis, String(cp.properties.route), Number(cp.properties.index));
+      const other = map.queryRenderedFeatures(near(e.point), { layers: ["checkpoints-other"] })[0];
+      if (other) {
+        pendingPopup.current = { route: String(other.properties.route), index: Number(other.properties.index) };
+        return latest.current.onSelect(String(other.properties.route));
+      }
       const route = map.queryRenderedFeatures(near(e.point), { layers: ["route-labels", "routes-hit"] })[0];
       if (route) latest.current.onSelect(String(route.properties.id));
     });
@@ -97,25 +104,6 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
       const hit = map.getLayer("checkpoints") ? map.queryRenderedFeatures(near(e.point), { layers: INTERACTIVE }) : [];
       map.getCanvas().style.cursor = hit.length ? "pointer" : "";
     });
-
-    function openPopup(m: maplibregl.Map, feature: MapGeoJSONFeature) {
-      const a = latest.current.analysis;
-      const route = a?.routes.find((r) => r.id === feature.properties.route);
-      const cp = route?.checkpoints[Number(feature.properties.index)];
-      if (!route || !cp) return;
-      popupRef.current?.remove();
-      // A short map (phones) has no room above or below a point in the middle, so move the
-      // checkpoint near the top and open the popup under it.
-      const short = m.getContainer().clientHeight < 500;
-      if (short) {
-        const at = m.project([cp.lon, cp.lat]);
-        m.panBy([0, at.y - 36], { duration: 300 });
-      }
-      popupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "280px", offset: 10, anchor: short ? "top" : undefined })
-        .setLngLat([cp.lon, cp.lat])
-        .setDOMContent(popupContent(route, cp))
-        .addTo(m);
-    }
 
     const resize = new ResizeObserver(() => map.resize());
     resize.observe(container.current!);
@@ -147,13 +135,20 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
       })),
     )));
     updateLabels(map, routes, selectedId, recommended);
-    source(map, "checkpoints").setData(collection(selected
-      ? selected.checkpoints.map((cp): Feature => ({
-          type: "Feature",
-          properties: { route: selected.id, index: cp.index, level: cp.level },
-          geometry: { type: "Point", coordinates: [cp.lon, cp.lat] },
-        }))
-      : []));
+    source(map, "checkpoints").setData(collection(routes.flatMap((r) =>
+      r.checkpoints.map((cp): Feature => ({
+        type: "Feature",
+        properties: { route: r.id, index: cp.index, level: cp.level, selected: r.id === selected?.id },
+        geometry: { type: "Point", coordinates: [cp.lon, cp.lat] },
+      })),
+    )));
+    if (analysis && routes.length) {
+      const [[, south], [, north]] = bounds(routes);
+      map.setLayerZoomRange("checkpoints-other", otherCheckpointsMinZoom(analysis.intervalMiles, (south + north) / 2), 24);
+    }
+    const pending = pendingPopup.current;
+    pendingPopup.current = null;
+    if (pending && pending.route === selected?.id) openPopup(map, popupRef, analysis, pending.route, pending.index);
   }, [analysis, selectedId, ready]);
 
   // Frame a new analysis once; changing the selected route keeps the view.
@@ -216,6 +211,24 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
   }, [hour]);
 
   return <div ref={container} style={{ position: "absolute", inset: 0 }} data-testid="map" />;
+}
+
+function openPopup(map: maplibregl.Map, popupRef: { current: maplibregl.Popup | null }, analysis: Analysis | null, routeId: string, index: number) {
+  const route = analysis?.routes.find((r) => r.id === routeId);
+  const cp = route?.checkpoints[index];
+  if (!route || !cp) return;
+  popupRef.current?.remove();
+  // A short map (phones) has no room above or below a point in the middle, so move the
+  // checkpoint near the top and open the popup under it.
+  const short = map.getContainer().clientHeight < 500;
+  if (short) {
+    const at = map.project([cp.lon, cp.lat]);
+    map.panBy([0, at.y - 36], { duration: 300 });
+  }
+  popupRef.current = new maplibregl.Popup({ closeButton: true, maxWidth: "280px", offset: 10, anchor: short ? "top" : undefined })
+    .setLngLat([cp.lon, cp.lat])
+    .setDOMContent(popupContent(route, cp))
+    .addTo(map);
 }
 
 function drawHeat(map: maplibregl.Map, heat: Heat, hour: number) {
@@ -362,11 +375,21 @@ function addLayers(map: maplibregl.Map) {
       paint: { "line-color": LEVEL_COLOR_EXPRESSION, "line-width": zoomed(2.25, 3.5), "line-opacity": 0.85 } },
     { id: "routes-hit", type: "line", source: "routes", filter: ["!", ["get", "selected"]], layout: round,
       paint: { "line-color": "#000000", "line-width": 18, "line-opacity": 0 } },
+    // Other routes' checkpoints: smaller and fainter, below the selected route and its checkpoints.
+    { id: "checkpoints-other", type: "circle", source: "checkpoints", filter: ["!", ["get", "selected"]],
+      paint: {
+        "circle-color": LEVEL_COLOR_EXPRESSION,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 2.25, 8, 4, 12, 5.5],
+        "circle-opacity": 0.8,
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1,
+        "circle-stroke-opacity": 0.8,
+      } },
     { id: "route-selected-casing", type: "line", source: "route-risk", filter: ["get", "selected"], layout: round,
       paint: { "line-color": "#ffffff", "line-width": zoomed(7, 12) } },
     { id: "route-selected", type: "line", source: "route-risk", filter: ["get", "selected"], layout: round,
       paint: { "line-color": LEVEL_COLOR_EXPRESSION, "line-width": zoomed(4, 7) } },
-    { id: "checkpoints", type: "circle", source: "checkpoints",
+    { id: "checkpoints", type: "circle", source: "checkpoints", filter: ["get", "selected"],
       paint: {
         "circle-color": LEVEL_COLOR_EXPRESSION,
         "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 3.5, 8, 6, 12, 8],

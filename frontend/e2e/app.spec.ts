@@ -564,6 +564,81 @@ for (const [trip, file] of [["calm", CHICAGO_LA], ["risky", DENVER_CASPER]] as c
   });
 }
 
+/** Checkpoints drawn in a layer, deduplicated across tiles, as "route:index". A layer outside its
+ * zoom range draws nothing, though tiles kept from another zoom can still answer queries. */
+async function drawnCheckpoints(page: Page, layer: string) {
+  return page.evaluate((l) => {
+    const m = (window as unknown as { __map: MapHandle & { getZoom(): number; getLayer(id: string): { isHidden(z: number): boolean } } }).__map;
+    if (m.getLayer(l).isHidden(m.getZoom())) return [];
+    return [...new Set(m.queryRenderedFeatures(undefined, { layers: [l] }).map((f) => `${f.properties.route}:${f.properties.index}`))];
+  }, layer);
+}
+
+test("every route's checkpoints are on the map; clicking another route's checkpoint selects it", async ({ page }, info) => {
+  const seen = await setup(page);
+  const a = fixture(DENVER_CASPER); // 25-mile checkpoints; B is selected
+  await runTrip(page, seen, a);
+  await heatReady(page);
+  // Other routes' dots sit below the selected route's line and dots.
+  const order = await page.evaluate(() => (window as unknown as { __map: { getStyle(): { layers: { id: string }[] } } }).__map.getStyle().layers.map((l) => l.id));
+  expect(order.indexOf("checkpoints-other")).toBeLessThan(order.indexOf("route-selected"));
+  expect(order.indexOf("route-selected")).toBeLessThan(order.indexOf("checkpoints"));
+  // At the default zoom every checkpoint of the other routes is drawn.
+  const others = a.routes.filter((r: { id: string }) => r.id !== "B");
+  const expected = others.flatMap((r: { id: string; checkpoints: unknown[] }) => r.checkpoints.map((_, i) => `${r.id}:${i}`)).sort();
+  expect((await drawnCheckpoints(page, "checkpoints-other")).sort()).toEqual(expected);
+  expect((await drawnCheckpoints(page, "checkpoints")).every((k) => k.startsWith("B:"))).toBe(true);
+
+  // Click a checkpoint of Route A that is clear of the other routes, labels and the overlay.
+  const routeA = a.routes.find((r: { id: string }) => r.id === "A");
+  const box = (await page.getByTestId("map").boundingBox())!;
+  const overlayTop = (await page.getByLabel("Risk legend").boundingBox())!.y;
+  let target: { x: number; y: number; index: number; gap: number } | null = null;
+  for (const cp of routeA.checkpoints) {
+    const p = await onMap(page, [cp.lon, cp.lat]);
+    if (p.x < box.x + 30 || p.x > box.x + box.width - 60 || p.y < box.y + 60 || p.y > overlayTop - 20) continue;
+    let gap = Infinity;
+    for (const o of a.routes.filter((r: { id: string }) => r.id !== "A")) for (const q of o.geometry) gap = Math.min(gap, Math.hypot(q[0] - cp.lon, q[1] - cp.lat));
+    const underLabel = await page.evaluate(([x, y]) => (window as unknown as { __map: MapHandle }).__map
+      .queryRenderedFeatures([[x - 10, y - 10], [x + 10, y + 10]], { layers: ["route-labels"] }).length > 0, [p.x - box.x, p.y - box.y]);
+    if (!underLabel && (!target || gap > target.gap)) target = { ...p, index: cp.index, gap };
+  }
+  expect(target).not.toBeNull();
+  await page.mouse.click(target!.x, target!.y);
+  await expect(page.getByRole("button", { name: /Route A\. Show on map/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".maplibregl-popup")).toContainText(`Route A · mile ${Math.round(routeA.checkpoints[target!.index].miles)}`);
+  await mapSettled(page);
+  await shot(page, info, "12-other-route-checkpoint");
+  expect(seen.errors).toEqual([]);
+});
+
+test("other routes' checkpoints show at the default zoom at 25 miles, and appear when zoomed in at 10", async ({ page }, info) => {
+  const seen = await setup(page);
+  const a = fixture(CHICAGO_LA);
+  await runTrip(page, seen, a);
+  await mapSettled(page);
+  expect((await drawnCheckpoints(page, "checkpoints-other")).length).toBeGreaterThan(20);
+
+  test.skip(info.project.name !== "desktop", "the 10-mile case is checked once");
+  // Test data only: the same response labelled as a 10-mile analysis, which sets the crowding rule.
+  const tenMile = { ...a, analysisId: "ten-mile", intervalMiles: 10 };
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  const again = await setup(page);
+  again.errors = seen.errors;
+  await runTrip(page, again, tenMile);
+  await mapSettled(page);
+  // Hidden below the zoom where consecutive 10-mile dots are 8 px apart (about 4.9 here), shown above it.
+  const jump = (zoom: number) => page.evaluate((z) => (window as unknown as { __map: { jumpTo(o: object): void } }).__map.jumpTo({ center: [-97.5, 36.5], zoom: z }), zoom);
+  await jump(4.4);
+  await mapSettled(page);
+  expect(await drawnCheckpoints(page, "checkpoints-other")).toEqual([]);
+  expect((await drawnCheckpoints(page, "checkpoints")).length).toBeGreaterThan(5); // the selected route keeps its dots
+  await jump(5.5);
+  await mapSettled(page);
+  expect((await drawnCheckpoints(page, "checkpoints-other")).length).toBeGreaterThan(0); // zoomed in: shown
+  expect(seen.errors).toEqual([]);
+});
+
 test("three route cards compare at 1366 x 768 without scrolling", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "a fixed viewport");
   await page.setViewportSize({ width: 1366, height: 768 });

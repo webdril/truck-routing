@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.ts\"",
     "build": "tsc --noEmit && vite build",
     "build:e2e": "vite build --mode e2e --outDir dist-e2e",
     "e2e": "playwright test",

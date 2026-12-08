@@ -100,6 +100,7 @@ Caddy (HTTPS) ──► gunicorn, 1 worker, 8 threads ──► Django + Django 
 - **API errors** always have the shape `{code, message, field?}`. Requests are rate-limited per client IP: suggestions 120 a minute, analyses 10 a minute and 150 a day, heatmaps 30 a minute.
 - **Frontend:**
   - The map is created once, and routes and checkpoints are GeoJSON sources updated in place.
+  - Every route's checkpoints are on the map. The selected route's are drawn on top; the other routes' are smaller and fainter, and clicking one selects that route and opens its popup. At 10-mile spacing the other routes' checkpoints appear once the map is zoomed in far enough for them to be at least 8 px apart; at 25 and 50 miles they always show.
   - The weather map is a small canvas in Web Mercator, drawn below the routes. The server's weather points form a regular latitude/longitude grid. Each pixel is interpolated bilinearly from the four corners of its grid cell, so the field is smooth, equals the forecast at every grid point, and never exceeds the values around it, so peaks are kept. The weights are worked out once per trip, and the band fades out evenly with distance from the routes.
   - Moving the slider only redraws that canvas on the next animation frame. It makes no network requests and re-renders no React components except the slider itself.
   - Route labels are placed in screen space so they don't cover routes, each other or the slider.
@@ -178,7 +179,7 @@ Each checkpoint represents the road from halfway back to the previous checkpoint
 | Suite | Command | What it covers |
 |---|---|---|
 | Backend (pytest, 179 tests) | `cd backend && ../.venv/bin/python -m pytest` | Every required risk case and boundary, checkpoints and represented miles, ETAs across midnight, time zones and a DST change, weather hour matching, route selection, ranking, providers (from saved responses, no network), the API, error messages, rate limits, and keeping the HERE key out of logs |
-| Frontend unit (17) | `cd frontend && npm test` | The browser's risk code against the same shared cases (`shared/risk_cases.json`); the weather map: exact at grid points, continuous, no overshoot, peaks kept, even edge, Web Mercator alignment; label placement |
+| Frontend unit (20) | `cd frontend && npm test` | The browser's risk code against the same shared cases (`shared/risk_cases.json`); the weather map: exact at grid points, continuous, no overshoot, peaks kept, softened level edges, even band edge, Web Mercator alignment; label placement; when other routes' checkpoints show |
 | Type check | `cd frontend && npm run typecheck` | |
 | Browser (Playwright) | see below | Every screen and failure message at 1440×900, 1366×650 and 390×844; overlaps on the map; arrival arithmetic; slider by mouse, touch and keyboard; no requests while dragging |
 

@@ -50,3 +50,19 @@ export function bounds(routes: Route[]): [Coord, Coord] {
   return [[w, s], [e, n]];
 }
 
+
+const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
+const TILE_PX = 512; // MapLibre's world size at zoom 0
+const MIN_DOT_SPACING_PX = 8;
+
+/**
+ * Lowest zoom at which the other routes' checkpoints are drawn. At 10-mile spacing they crowd
+ * when zoomed out, so they appear once consecutive dots are at least 8 px apart; at 25 and 50
+ * miles they are always drawn.
+ */
+export function otherCheckpointsMinZoom(intervalMiles: number, latitude: number) {
+  if (intervalMiles > 10) return 0;
+  const spacingM = intervalMiles * 1609.344;
+  const metresPerPxAtZ0 = (EARTH_CIRCUMFERENCE_M * Math.cos((latitude * Math.PI) / 180)) / TILE_PX;
+  return Math.max(0, Math.log2((MIN_DOT_SPACING_PX * metresPerPxAtZ0) / spacingM));
+}
