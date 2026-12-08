@@ -97,6 +97,7 @@ Caddy (HTTPS) ──► gunicorn, 1 worker, 8 threads ──► Django + Django 
 - **`backend/providers/`** wraps each provider behind a small interface and converts responses to our own dataclasses. Requests retry with backoff on 429 and server errors, within a time limit.
 - **`backend/trips/services.py`** runs an analysis: routes → checkpoints and ETAs → weather → risk → ranking. The result is cached for an hour under an ID, so the heatmap request can reuse it.
 - **Caching:** Django's in-process cache, which is why gunicorn runs a single worker. Weather is cached per 0.05° cell (about 3 miles) for 30 minutes, so overlapping routes and the heatmap share fetches. Address suggestions are cached for a day.
+- **Frontend look:** one Material UI theme in `frontend/src/theme.ts`: deep navy, one green accent kept for the recommendation, neutral greys, and shared type sizes, corners and shadows. The risk colours in `levels.ts` stay separate. The Inter font ships with the app, so no font is fetched from a third party. Transitions are short and switched off when the system asks for reduced motion.
 - **API errors** always have the shape `{code, message, field?}`. Requests are rate-limited per client IP: suggestions 120 a minute, analyses 10 a minute and 150 a day, heatmaps 30 a minute.
 - **Frontend:**
   - The map is created once, and routes and checkpoints are GeoJSON sources updated in place.

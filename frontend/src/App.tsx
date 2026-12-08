@@ -7,6 +7,7 @@ import { HourChannel } from "./heat/hour.ts";
 import HeatmapBar from "./HeatmapBar";
 import Legend from "./Legend";
 import Examples from "./Examples";
+import Header from "./Header";
 import { ErrorState, LoadingState, Results } from "./Results";
 import TripForm, { EMPTY_FORM, SubmitButton, validate, type FieldErrors, type FieldName, type FormValues } from "./TripForm";
 
@@ -90,9 +91,12 @@ export default function App() {
   const showBelowForm = analysis.isPending || !!data || (analysis.isError && !fieldError);
 
   return (
-    <Box sx={{ height: "100dvh", display: "flex", flexDirection: { xs: "column", md: "row" }, overflow: "hidden" }}>
+    <Box sx={{ height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+    <Header />
+    <Box sx={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: { xs: "column", md: "row" } }}>
       <Box
         component="aside"
+        aria-label="Trip and results"
         sx={{
           order: { xs: 2, md: 1 },
           flex: { xs: "1 1 auto", md: "0 0 400px" },
@@ -105,31 +109,25 @@ export default function App() {
           borderColor: { xs: "divider", md: "divider" },
         }}
       >
-        <Box ref={panelRef} sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
-        <Box sx={{ px: 2.5, pt: { xs: 1.5, md: formOpen ? 3 : 2 }, pb: 3 }}>
-          <Box component="header" sx={{ mb: formOpen ? 2.5 : 1 }}>
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
-              <Typography variant="h6" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.01em", lineHeight: 1.2, fontSize: formOpen ? undefined : 17 }}>
-                Weather-Aware Truck Routing
-              </Typography>
-              {!formOpen && <Button size="small" variant="outlined" onClick={() => setFormOpen(true)} sx={{ flexShrink: 0, py: 0.25 }}>Edit trip</Button>}
-            </Box>
-            {formOpen && (
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                Compare up to three truck routes by forecast wind, rain and snow along the way.
-              </Typography>
-            )}
-          </Box>
+        {/* On desktop the scrolling area only grows as tall as its content, so the footer button
+            sits right under a short form and stays pinned to the bottom once the form overflows. */}
+        <Box ref={panelRef} sx={{ flex: { xs: "1 1 auto", md: "0 1 auto" }, minHeight: 0, overflowY: "auto" }}>
+        <Box sx={{ px: 2.5, pt: formOpen && !data ? 2.25 : 1.5, pb: formOpen ? 2.5 : 3 }}>
+          {formOpen && !data && !analysis.isPending && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Compare up to three truck routes by forecast wind, rain and snow along the way.
+            </Typography>
+          )}
 
-          {!formOpen && <TripSummary values={values} />}
+          {!formOpen && <TripSummary values={values} onEdit={() => setFormOpen(true)} />}
 
           {/* On the first screen the examples come before the form, so they are seen without scrolling. */}
           {formOpen && !data && !analysis.isPending && <Box sx={{ mb: 2.5 }}>{examples()}</Box>}
 
-          {formOpen && data && (
-            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
-              <Typography variant="subtitle2">Edit trip</Typography>
-              <Button size="small" onClick={() => setFormOpen(false)}>Back to results</Button>
+          {formOpen && (
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.5, minHeight: 32 }}>
+              <Typography variant="h2" id="trip-details-title">{data ? "Edit trip" : "Trip details"}</Typography>
+              {data && <Button size="small" onClick={() => setFormOpen(false)}>Back to results</Button>}
             </Box>
           )}
           {formOpen && <TripForm
@@ -201,6 +199,7 @@ export default function App() {
         {analysis.isIdle && <MapNotice text="Routes appear here after an analysis." quiet />}
       </Box>
     </Box>
+    </Box>
   );
 }
 
@@ -208,35 +207,37 @@ function MapNotice({ text, quiet }: { text: string; quiet?: boolean }) {
   return (
     <Paper
       elevation={quiet ? 1 : 3}
-      sx={{
-        position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", px: 2, py: 0.75,
-        borderRadius: 999, whiteSpace: "nowrap", bgcolor: "rgba(255,255,255,0.95)",
-      }}
+      sx={{ position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)", px: 2, py: 0.75, borderRadius: 999, whiteSpace: "nowrap" }}
     >
       <Typography variant="body2" sx={{ fontWeight: quiet ? 400 : 600, color: quiet ? "text.secondary" : "text.primary" }}>{text}</Typography>
     </Paper>
   );
 }
 
-/** The submitted trip on one line; "Edit trip" beside the title reopens the form with the same values. */
-function TripSummary({ values }: { values: FormValues }) {
+/** The submitted trip on one line, with "Edit trip" beside it to reopen the form with the same values. */
+function TripSummary({ values, onEdit }: { values: FormValues; onEdit: () => void }) {
   const zone = values.origin?.timeZone;
   const [date, time] = values.departure.split("T");
   const [y, m, d] = date.split("-").map(Number);
   const day = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   const load = Number(values.loadLb);
-  const short = [
-    `${cityOf(values.origin?.label ?? "")} → ${cityOf(values.destination?.label ?? "")}`,
+  const route = `${cityOf(values.origin?.label ?? "")} → ${cityOf(values.destination?.label ?? "")}`;
+  const detail = [
     `${day}, ${time}${zone ? ` ${zoneAbbreviation(zone, values.departure)}` : ""}`,
     `${+(load / 1000).toFixed(1)}k lb`,
     `${values.intervalMiles} mi`,
   ].join(" · ");
   const full = `${values.origin?.label} to ${values.destination?.label}, departing ${values.departure.replace("T", " ")} local time, ${pounds(load)} lb cargo, checkpoints every ${values.intervalMiles} miles`;
+  const line = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
   return (
-    <Paper variant="outlined" sx={{ px: 1.25, py: 0.6, mb: 1.25, bgcolor: "grey.50" }}>
-      <Typography noWrap title={full} aria-label={full} sx={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }} data-testid="trip-summary">
-        {short}
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.5 }}>
+      <Typography component="div" title={full} aria-label={full} data-testid="trip-summary" sx={{ flex: 1, minWidth: 0, fontVariantNumeric: "tabular-nums", overflow: "hidden" }}>
+        <Box component="span" sx={{ ...line, fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>{route}</Box>
+        {/* Read as one line by tests and copy-paste: "Denver → Casper · Dec 10, …". */}
+        <Box component="span" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}> · </Box>
+        <Box component="span" sx={{ ...line, fontSize: 12.5, color: "text.secondary", lineHeight: 1.35 }}>{detail}</Box>
       </Typography>
-    </Paper>
+      <Button size="small" variant="outlined" onClick={onEdit} sx={{ flexShrink: 0 }}>Edit trip</Button>
+    </Box>
   );
 }

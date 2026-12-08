@@ -102,7 +102,7 @@ export default function TripForm({ values, errors, busy, onChange, onSubmit }: P
           }}
         />
         <Box>
-          <Typography component="div" variant="body2" color="text.secondary" id="interval-label" sx={{ mb: 0.75 }}>
+          <Typography component="div" id="interval-label" sx={{ mb: 0.75, fontSize: 12, fontWeight: 500, color: "grey.700" }}>
             Checkpoint every
           </Typography>
           <ToggleButtonGroup
@@ -115,7 +115,7 @@ export default function TripForm({ values, errors, busy, onChange, onSubmit }: P
             onChange={(_, v: Interval | null) => v && onChange({ intervalMiles: v })}
           >
             {([10, 25, 50] as const).map((n) => (
-              <ToggleButton key={n} value={n} sx={{ fontWeight: 600 }}>
+              <ToggleButton key={n} value={n}>
                 {n} mi
               </ToggleButton>
             ))}
@@ -158,7 +158,7 @@ function ZoneTag({ zone, departure }: { zone: string; departure: string }) {
     <Box
       component="span"
       title={zone}
-      sx={{ fontSize: 12, fontWeight: 700, px: 0.75, py: 0.25, borderRadius: 1, bgcolor: "action.selected", color: "text.primary" }}
+      sx={{ fontSize: 12, fontWeight: 650, px: 0.75, py: 0.25, borderRadius: 1, bgcolor: "action.selected", color: "primary.main" }}
     >
       {zoneAbbreviation(zone, departure || undefined)}
     </Box>

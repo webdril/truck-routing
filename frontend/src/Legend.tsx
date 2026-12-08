@@ -20,7 +20,7 @@ export default function Legend() {
           </Box>
         ))}
         <Box component="li" sx={{ display: { xs: "none", lg: "flex" }, alignItems: "center", gap: 0.5 }}>
-          <Box sx={{ width: 16, height: 3, borderRadius: 2, bgcolor: "#3a7fc2", opacity: 0.85 }} />
+          <Box sx={{ width: 16, height: 3, borderRadius: 2, bgcolor: LEVELS[0].color, opacity: 0.85 }} />
           <Typography variant="caption">Thinner: other routes</Typography>
         </Box>
       </Box>

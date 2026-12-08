@@ -8,6 +8,7 @@ import { dayClock, duration, miles } from "./format";
 import { buildField, drawFrame, makeLut, type Field, type HeatmapData, type Scratch } from "./heat/field.ts";
 import type { HourChannel } from "./heat/hour.ts";
 import { LEVEL, LEVEL_COLOR_EXPRESSION } from "./risk";
+import { ACCENT, ACCENT_DARK } from "./theme";
 
 type GeoJSONFeatureCollection = Parameters<GeoJSONSource["setData"]>[0];
 type Feature = GeoJSONFeatureCollection extends { features: (infer F)[] } ? F : never;
@@ -362,7 +363,7 @@ function addLayers(map: maplibregl.Map) {
   const labels = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   for (const id of ["routes", "route-risk", "checkpoints", "route-labels"]) map.addSource(id, { type: "geojson", data: EMPTY });
   addPill(map, "pill", "#ffffff", "#8a96a3");
-  addPill(map, "pill-recommended", "#2b8a3e", "#1f6b2f");
+  addPill(map, "pill-recommended", ACCENT, ACCENT_DARK);
 
   const round = { "line-cap": "round", "line-join": "round" } as const;
   const zoomed = (a: number, b: number) => ["interpolate", ["linear"], ["zoom"], 3, a, 10, b] as maplibregl.ExpressionSpecification;

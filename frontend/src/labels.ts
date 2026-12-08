@@ -53,7 +53,7 @@ function segmentMeetsBox(p: Pt, q: Pt, b: Box) {
 }
 
 /** Does the polyline enter the box (grown by `pad`)? */
-export function lineMeetsBox(line: Pt[], box: Box, pad = 3) {
+export function lineMeetsBox(line: Pt[], box: Box, pad = 4) {
   const b = { x: box.x - pad, y: box.y - pad, w: box.w + 2 * pad, h: box.h + 2 * pad };
   if (line.length === 1) return inside(line[0], b);
   for (let i = 1; i < line.length; i++) if (segmentMeetsBox(line[i - 1], line[i], b)) return true;
