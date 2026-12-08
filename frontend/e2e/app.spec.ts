@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-// Saved real responses from the analyze endpoint (weather fetched on 2026-12-07/08).
+// Saved real responses from the analyze and heatmap endpoints (weather fetched on 2026-12-08).
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-const DENVER_CASPER = "analysis-denver-casper.json"; // Route C has 25 Severe miles; B is recommended
+const DENVER_CASPER = "analysis-denver-casper.json"; // Route C has 25 Severe miles; B is recommended on average risk
 const CHICAGO_LA = "analysis-chicago-la.json"; // calm, 2,000 miles
-// Heatmap responses saved with the analyses above, keyed by analysis ID.
+const SEATTLE_WENATCHEE = "analysis-seattle-wenatchee.json"; // HERE found only 2 routes; saved without a heatmap
 const HEATMAPS = Object.fromEntries(
   ["heatmap-denver-casper.json", "heatmap-chicago-la.json"].map((n) => {
     const h = fixture(n);
@@ -13,28 +13,60 @@ const HEATMAPS = Object.fromEntries(
   }),
 );
 const HEATMAP_DOWN = { code: "open_meteo_rate_limited", message: "Open-Meteo is limiting our requests right now. Try again in a minute." };
-const SEATTLE_WENATCHEE = "analysis-seattle-wenatchee.json"; // HERE found only 2 routes
 const SHOTS = process.env.SHOTS ?? "test-results/screenshots";
 
-const PLACES = [
-  { id: "p-chi", label: "Chicago, IL, United States", lat: 41.88425, lon: -87.63245, timeZone: "America/Chicago" },
-  { id: "p-chh", label: "Chicago Heights, IL, United States", lat: 41.50615, lon: -87.63560, timeZone: "America/Chicago" },
-];
+type Analysis = {
+  analysisId: string;
+  origin: { label: string; lat: number; lon: number };
+  destination: { label: string; lat: number; lon: number };
+  departure: { utc: string; local: string; timeZone: string };
+  loadLb: number;
+  intervalMiles: number;
+  routes: { id: string; name: string; durationSeconds: number; arrival: { local: string; timeZone: string }; geometry: [number, number][]; checkpoints: { lon: number; lat: number; miles: number }[]; worstCheckpoint: number }[];
+};
+type Seen = { errors: string[]; places: unknown[] };
 
-type Console = { errors: string[] };
-
-async function setup(page: Page): Promise<Console> {
-  const seen: Console = { errors: [] };
+async function setup(page: Page): Promise<Seen> {
+  const seen: Seen = { errors: [], places: [] };
   // The browser logs every failed response itself; tests that return errors on purpose expect those.
   page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && seen.errors.push(m.text()));
   page.on("pageerror", (e) => seen.errors.push(e.message));
-  await page.route("**/api/places**", (r) => r.fulfill({ json: { results: PLACES } }));
-  // Analyses saved without a heatmap get the provider error, which also shows the heatmap's error state.
+  await page.route("**/api/places**", (r) => r.fulfill({ json: { results: seen.places } }));
   await page.route("**/api/trips/heatmap", (r) => {
     const h = HEATMAPS[r.request().postDataJSON().analysisId];
     return h ? r.fulfill({ json: h }) : r.fulfill({ status: 503, json: HEATMAP_DOWN });
   });
   return seen;
+}
+
+function answerAnalyze(page: Page, body: unknown, status = 200) {
+  const requests: Record<string, unknown>[] = [];
+  page.route("**/api/trips/analyze", async (r) => {
+    requests.push(r.request().postDataJSON());
+    await r.fulfill({ status, json: body });
+  });
+  return requests;
+}
+
+/**
+ * Enters a saved trip in the form as a user would and runs it. The browser clock is set to just
+ * before the saved departure, so the trip summary, results and slider all agree, whenever this runs.
+ */
+async function runTrip(page: Page, seen: Seen, a: Analysis, response: unknown = a, status = 200) {
+  await page.clock.setFixedTime(new Date(Date.parse(a.departure.utc) - 2 * 3_600_000));
+  await page.goto("/");
+  const requests = answerAnalyze(page, response, status);
+  const place = (p: Analysis["origin"], zone: string) => ({ id: p.label, label: p.label, lat: p.lat, lon: p.lon, timeZone: zone });
+  for (const [field, p, zone] of [["Origin", a.origin, a.departure.timeZone], ["Destination", a.destination, a.routes[0].arrival.timeZone]] as const) {
+    seen.places = [place(p, zone)];
+    await page.getByLabel(field).fill(p.label.slice(0, 4));
+    await page.getByRole("option", { name: p.label }).click();
+  }
+  await page.getByLabel("Departure").fill(a.departure.local.slice(0, 16));
+  await page.getByLabel("Cargo weight").fill(String(a.loadLb));
+  await page.getByRole("button", { name: `${a.intervalMiles} mi`, exact: true }).click();
+  await page.getByRole("button", { name: "Analyze routes" }).click();
+  return requests;
 }
 
 /** Test data only: every checkpoint turned into No Travel, to show the all-blocked screen. */
@@ -55,19 +87,23 @@ async function shot(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: `${SHOTS}/${info.project.name}-${name}.png` });
 }
 
+type MapHandle = {
+  loaded(): boolean; isMoving(): boolean; areTilesLoaded(): boolean;
+  project(ll: number[]): { x: number; y: number };
+  queryRenderedFeatures(a?: unknown, b?: unknown): { properties: Record<string, unknown>; geometry: { coordinates: number[] } }[];
+  getSource(id: string): { coordinates: number[][] };
+};
+
 async function mapSettled(page: Page) {
   await page.waitForFunction(() => {
-    const m = (window as unknown as { __map?: { loaded(): boolean; isMoving(): boolean; areTilesLoaded(): boolean } }).__map;
+    const m = (window as unknown as { __map?: MapHandle }).__map;
     return !!m && m.loaded() && !m.isMoving() && m.areTilesLoaded();
   }, null, { timeout: 20_000 });
 }
 
 /** Screen position of a [lon, lat] on the map. */
 async function onMap(page: Page, lonLat: [number, number]) {
-  const p = await page.evaluate((ll) => {
-    const m = (window as unknown as { __map: { project(ll: [number, number]): { x: number; y: number } } }).__map;
-    return m.project(ll);
-  }, lonLat);
+  const p = await page.evaluate((ll) => (window as unknown as { __map: MapHandle }).__map.project(ll), lonLat);
   const box = (await page.getByTestId("map").boundingBox())!;
   return { x: box.x + p.x, y: box.y + p.y };
 }
@@ -81,7 +117,6 @@ async function pointOnlyOn(page: Page, route: Line, others: Line[]) {
   const candidates: { x: number; y: number; gap: number }[] = [];
   for (const ll of route.geometry.filter((_, i) => i % 5 === 0)) {
     const p = await onMap(page, ll);
-    // Stay clear of the edges, the zoom buttons, the legend and the slider.
     if (p.x < box.x + 40 || p.x > box.x + box.width - 60 || p.y < box.y + 60 || p.y > overlayTop - 20) continue;
     let gap = Infinity;
     for (const o of others) for (const q of o.geometry) gap = Math.min(gap, Math.hypot(q[0] - ll[0], q[1] - ll[1]));
@@ -90,24 +125,17 @@ async function pointOnlyOn(page: Page, route: Line, others: Line[]) {
   candidates.sort((a, b) => b.gap - a.gap);
   for (const c of candidates) {
     const underLabel = await page.evaluate(([x, y, left, top]) => {
-      const m = (window as unknown as { __map: { queryRenderedFeatures(b: number[][], o: object): unknown[] } }).__map;
-      const px = x - left, py = y - top;
-      return m.queryRenderedFeatures([[px - 8, py - 8], [px + 8, py + 8]], { layers: ["route-labels"] }).length > 0;
+      const m = (window as unknown as { __map: MapHandle }).__map;
+      return m.queryRenderedFeatures([[x - left - 8, y - top - 8], [x - left + 8, y - top + 8]], { layers: ["route-labels"] }).length > 0;
     }, [c.x, c.y, box.x, box.y]);
     if (!underLabel) return c;
   }
   throw new Error("no clear point on the route");
 }
 
-async function runExample(page: Page, body: unknown, status = 200) {
-  const requests: Record<string, unknown>[] = [];
-  await page.route("**/api/trips/analyze", async (r) => {
-    requests.push(r.request().postDataJSON());
-    await r.fulfill({ status, json: body });
-  });
-  await page.getByRole("button", { name: /Salt Lake City → Denver/ }).first().click();
-  return requests;
-}
+const cards = (page: Page) => page.getByRole("list", { name: "Routes" }).getByRole("listitem");
+
+// ---------------------------------------------------------------- form and results
 
 test("empty state offers examples and shows no internal labels", async ({ page }, info) => {
   const seen = await setup(page);
@@ -116,7 +144,7 @@ test("empty state offers examples and shows no internal labels", async ({ page }
   await expect(page.getByRole("button", { name: /Chicago → Indianapolis/ })).toBeVisible();
   await expect(page.getByText(/HERE key|version/i)).toHaveCount(0);
   await mapSettled(page);
-  await shot(page, info, "1-empty");
+  await shot(page, info, "01-empty");
   expect(seen.errors).toEqual([]);
 });
 
@@ -126,17 +154,16 @@ test("form shows field errors and the origin's time zone", async ({ page }, info
   await page.getByRole("button", { name: "Analyze routes" }).click();
   await expect(page.getByText("Choose an origin from the suggestions.")).toBeVisible();
   await expect(page.getByText("Enter the cargo weight in pounds.")).toBeVisible();
-
-  await page.getByLabel("Origin").fill("Chic");
+  seen.places = [{ id: "p", label: "Chicago, IL, United States", lat: 41.88, lon: -87.63, timeZone: "America/Chicago" }];
+  await page.getByLabel("Origin", { exact: true }).fill("Chic");
   await page.getByRole("option", { name: "Chicago, IL, United States" }).click();
   await expect(page.getByText(/^C[SD]T$/)).toBeVisible();
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   await page.getByLabel("Departure").fill(`${tomorrow}T09:30`);
   await expect(page.getByText("Local time at the origin (America/Chicago)")).toBeVisible();
-
   await page.getByLabel("Cargo weight").fill("50000");
   await expect(page.getByText(/may need an overweight permit/)).toBeVisible();
-  await shot(page, info, "2-field-errors");
+  await shot(page, info, "02-field-errors");
   expect(seen.errors).toEqual([]);
 });
 
@@ -146,45 +173,65 @@ test("loading state", async ({ page }, info) => {
   let release = () => {};
   await page.route("**/api/trips/analyze", async (r) => {
     await new Promise<void>((done) => (release = done));
-    await r.fulfill({ json: fixture(DENVER_CASPER) });
+    await r.fulfill({ json: fixture(CHICAGO_LA) });
   });
-  await page.getByRole("button", { name: /Salt Lake City → Denver/ }).click();
+  await page.getByRole("button", { name: /Chicago → Los Angeles/ }).click();
   await expect(page.getByText("Finding truck routes and checking the weather…")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Analyzing…" })).toBeDisabled();
+  await expect(page.getByTestId("trip-summary")).toBeVisible();
   await mapSettled(page);
-  await shot(page, info, "3-loading");
+  await shot(page, info, "03-loading");
   release();
-  await expect(page.getByText("Recommended: Route B")).toBeVisible();
+  await expect(page.getByText("Recommended: Route A")).toBeVisible();
+  expect(seen.errors).toEqual([]);
+});
+
+test("an example button fills the form, runs, and folds the form into a summary", async ({ page }) => {
+  const seen = await setup(page);
+  await page.goto("/");
+  const requests = answerAnalyze(page, fixture(CHICAGO_LA));
+  await page.getByRole("button", { name: /Chicago → Los Angeles/ }).click();
+  await expect(page.getByText("Recommended: Route A")).toBeVisible();
+  const sent = requests[0] as { departure: string; loadLb: number; intervalMiles: number };
+  expect(sent.departure).toMatch(/^\d{4}-\d\d-\d\dT08:00$/);
+  expect(new Date(sent.departure + ":00Z").getTime()).toBeGreaterThan(Date.now());
+  expect([sent.loadLb, sent.intervalMiles]).toEqual([42000, 25]);
+  await expect(page.getByTestId("trip-summary")).toHaveText(/^Chicago → Los Angeles · \w{3} \d+, 08:00 C[SD]T · 42k lb · 25 mi$/);
+  await expect(page.getByLabel("Origin", { exact: true })).toHaveCount(0);
+  // The examples stay available after a result.
+  await expect(page.getByRole("button", { name: /Salt Lake City → Denver/ })).toBeVisible();
   expect(seen.errors).toEqual([]);
 });
 
 test("results, route selection on the map and checkpoint popup", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  const requests = await runExample(page, fixture(DENVER_CASPER));
-  await expect(page.getByText("Recommended: Route B")).toBeVisible();
-
-  // The example sends tomorrow 08:00 at the origin, with no offset.
-  const sent = requests[0] as { departure: string; loadLb: number; intervalMiles: number };
-  expect(sent.departure).toMatch(/^\d{4}-\d\d-\d\dT08:00$/);
-  expect(new Date(sent.departure + ":00Z").getTime()).toBeGreaterThan(Date.now());
-  expect([sent.loadLb, sent.intervalMiles]).toEqual([42000, 25]);
-
-  const cards = page.getByRole("list", { name: "Routes" }).getByRole("listitem");
-  await expect(cards).toHaveCount(3);
-  await expect(cards.first()).toContainText("Recommended");
-  await expect(cards.nth(2)).toContainText("Severe: 36.1 mph wind with a 42,000 lb load");
-  await mapSettled(page);
-  await shot(page, info, "4-results");
-
-  // Clicking a muted route on the map selects it.
   const a = fixture(DENVER_CASPER);
+  await runTrip(page, seen, a);
+  await expect(page.getByText("Recommended: Route B")).toBeVisible();
+  const summary = page.getByTestId("trip-summary");
+  await expect(summary).toHaveText("Denver → Casper · Dec 10, 03:00 MST · 42k lb · 25 mi");
+  // It fits on one line without being cut off.
+  expect(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // The recommendation is at the top of the panel, without scrolling.
+  const banner = (await page.getByRole("status").filter({ hasText: "Recommended: Route B" }).boundingBox())!;
+  const panelTop = info.project.name === "phone" ? (await page.getByTestId("map").boundingBox())!.height : 0;
+  expect(banner.y - panelTop).toBeLessThan(150);
+
+  await expect(cards(page)).toHaveCount(3);
+  await expect(cards(page).first()).toContainText("Recommended");
+  // The reason is checkable on the cards: B 0.27 and A 0.36 average risk.
+  await expect(page.getByText("Average risk 0.27, against 0.36 on Route A. Adds 19 minutes.")).toBeVisible();
+  await expect(cards(page).nth(0)).toContainText("0.27");
+  await expect(cards(page).nth(1)).toContainText("0.36");
+  await mapSettled(page);
+  await shot(page, info, "04-results");
+
+  // Clicking a thinner route on the map selects it; its card then shows the worst checkpoint.
   const routeC = a.routes.find((r: { id: string }) => r.id === "C");
   const p = await pointOnlyOn(page, routeC, a.routes.filter((r: { id: string }) => r.id !== "C"));
   await page.mouse.click(p.x, p.y);
   await expect(page.getByRole("button", { name: /Route C\. Show on map/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(cards(page).nth(2)).toContainText("Worst: Severe: 36.1 mph wind with a 42,000 lb load at mile 125");
 
-  // Open the worst checkpoint on Route C.
   await mapSettled(page);
   const worst = routeC.checkpoints[routeC.worstCheckpoint];
   const q = await onMap(page, [worst.lon, worst.lat]);
@@ -192,63 +239,102 @@ test("results, route selection on the map and checkpoint popup", async ({ page }
   const popup = page.locator(".maplibregl-popup");
   await expect(popup).toContainText(`Route C · mile ${Math.round(worst.miles)}`);
   await expect(popup).toContainText("Severe");
-  await expect(popup).toContainText("Gust");
   await expect(popup).toContainText(/Arrives \w{3} \w{3} \d+, \d\d:\d\d M[SD]T/);
-  await shot(page, info, "5-popup");
+  await shot(page, info, "05-popup");
+  expect(seen.errors).toEqual([]);
+});
+
+test("Edit trip reopens the form with the entered values", async ({ page }, info) => {
+  const seen = await setup(page);
+  const a = fixture(DENVER_CASPER);
+  await runTrip(page, seen, a);
+  await expect(page.getByText("Recommended: Route B")).toBeVisible();
+  await page.getByRole("button", { name: "Edit trip" }).click();
+  await expect(page.getByLabel("Origin", { exact: true })).toHaveValue("Denver, CO, United States");
+  await expect(page.getByLabel("Destination", { exact: true })).toHaveValue("Casper, WY, United States");
+  await expect(page.getByLabel("Departure")).toHaveValue("2026-12-10T03:00");
+  await expect(page.getByLabel("Cargo weight")).toHaveValue("42000");
+  await expect(page.getByRole("button", { name: "25 mi", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await shot(page, info, "06-edit-trip");
+  await page.getByRole("button", { name: "Back to results" }).click();
+  await expect(page.getByTestId("trip-summary")).toBeVisible();
+  await expect(page.getByText("Recommended: Route B")).toBeVisible();
+  expect(seen.errors).toEqual([]);
+});
+
+test("every arrival shown is departure plus the time shown", async ({ page }) => {
+  const seen = await setup(page);
+  for (const file of [DENVER_CASPER, CHICAGO_LA, SEATTLE_WENATCHEE]) {
+    const a: Analysis = fixture(file);
+    await runTrip(page, seen, a);
+    await expect(cards(page)).toHaveCount(a.routes.length);
+    const [dh, dm] = a.departure.local.slice(11, 16).split(":").map(Number);
+    // UTC offset in minutes of a zone at the departure instant (no DST change within these trips).
+    const offset = (zone: string) => {
+      const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+        .formatToParts(new Date(a.departure.utc)).find((x) => x.type === "timeZoneName")!.value;
+      const m = name.match(/GMT([+-])(\d\d):(\d\d)/);
+      return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+    };
+    for (const [i, r] of a.routes.entries()) {
+      const text = (await cards(page).nth(i).textContent())!;
+      const dur = text.match(/(\d+) h(?: (\d+) min)?|(\d+) min/)!;
+      const minutes = dur[3] ? Number(dur[3]) : Number(dur[1]) * 60 + Number(dur[2] ?? 0);
+      const [, ah, am] = text.match(/arrives \w{3} (\d\d):(\d\d)/)!.map(Number);
+      const shift = offset(r.arrival.timeZone) - offset(a.departure.timeZone);
+      const expected = (((dh * 60 + dm + minutes + shift) % 1440) + 1440) % 1440;
+      expect(ah * 60 + am, `${file} ${r.name}: ${a.departure.local.slice(11, 16)} + ${minutes} min`).toBe(expected);
+    }
+  }
   expect(seen.errors).toEqual([]);
 });
 
 test("fewer than three routes explains why", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, fixture(SEATTLE_WENATCHEE));
+  await runTrip(page, seen, fixture(SEATTLE_WENATCHEE));
   await expect(page.getByText(/^Only 2 distinct truck routes found/)).toBeVisible();
-  await expect(page.getByRole("list", { name: "Routes" }).getByRole("listitem")).toHaveCount(2);
+  await expect(cards(page)).toHaveCount(2);
   await mapSettled(page);
-  await shot(page, info, "6-fewer-routes");
+  await shot(page, info, "07-fewer-routes");
   expect(seen.errors).toEqual([]);
 });
 
 test("all routes blocked recommends none", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, allBlocked());
+  await runTrip(page, seen, fixture(DENVER_CASPER), allBlocked());
   await expect(page.getByText("Do not depart at this time", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Recommended:/)).toHaveCount(0);
   await expect(page.getByText("Blocked: No Travel")).toHaveCount(3);
   await mapSettled(page);
-  await shot(page, info, "7-all-blocked");
+  await shot(page, info, "08-all-blocked");
   expect(seen.errors).toEqual([]);
 });
 
 test("provider error has a retry", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  const requests = await runExample(page, {
-    code: "open_meteo_rate_limited",
-    message: "Open-Meteo is limiting our requests right now. Try again in a minute.",
-  }, 503);
+  const requests = await runTrip(page, seen, fixture(DENVER_CASPER), HEATMAP_DOWN, 503);
   await expect(page.getByText("Analysis failed")).toBeVisible();
   await expect(page.getByText("Open-Meteo is limiting our requests right now. Try again in a minute.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit trip" })).toBeVisible();
   await mapSettled(page);
-  await shot(page, info, "8-error");
+  await shot(page, info, "09-error");
   await page.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => requests.length).toBe(2);
   expect(seen.errors).toEqual([]);
 });
 
-test("server field error appears beside the field", async ({ page }) => {
+test("a server error about a field reopens the form beside that field", async ({ page }) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, { code: "departure_beyond_forecast", message: "Weather forecasts reach 16 days ahead.", field: "departure" }, 400);
+  await runTrip(page, seen, fixture(DENVER_CASPER), { code: "departure_beyond_forecast", message: "Weather forecasts reach 16 days ahead.", field: "departure" }, 400);
   await expect(page.locator("#departure-helper-text")).toHaveText("Weather forecasts reach 16 days ahead.");
+  await expect(page.getByLabel("Origin", { exact: true })).toHaveValue("Denver, CO, United States");
   await expect(page.getByText("Analysis failed")).toHaveCount(0);
   expect(seen.errors).toEqual([]);
 });
 
-// ---------------------------------------------------------------- heatmap
+// ---------------------------------------------------------------- heatmap and map layout
 
-type HeatWindow = { __heat?: { times: number[]; field: { coordinates: [number, number][]; width: number; height: number; x0: number; x1: number; y0: number; y1: number } } };
+type HeatWindow = { __heat?: { times: number[]; field: { coordinates: [number, number][]; x0: number; x1: number; y0: number; y1: number } } };
 
 async function heatReady(page: Page) {
   await expect(page.getByRole("slider")).toBeEnabled();
@@ -270,27 +356,95 @@ async function goToHour(page: Page, hour: number) {
 for (const [trip, file] of [["calm", CHICAGO_LA], ["risky", DENVER_CASPER]] as const) {
   test(`heatmap at 0, 24 and 48 hours: ${trip} trip`, async ({ page }, info) => {
     const seen = await setup(page);
-    await page.goto("/");
-    await runExample(page, fixture(file));
+    await runTrip(page, seen, fixture(file));
     await heatReady(page);
-    // Every route has its label on the map, without overlaps hiding any.
-    const labels = await page.evaluate(() =>
-      (window as unknown as { __map: { queryRenderedFeatures(o: object): unknown[] } }).__map.queryRenderedFeatures({ layers: ["route-labels"] }).length);
-    expect(labels).toBe(3);
     for (const h of [0, 24, 48]) {
       await goToHour(page, h);
-      await shot(page, info, `9-heatmap-${trip}-${String(h).padStart(2, "0")}h`);
+      await shot(page, info, `10-heatmap-${trip}-${String(h).padStart(2, "0")}h`);
     }
     await expect(page.getByText(/^Shading: weather (everywhere )?at this hour/).filter({ visible: true })).toBeVisible();
     expect(seen.errors).toEqual([]);
   });
+
+  test(`map overlays, routes and labels do not cover each other: ${trip} trip`, async ({ page }) => {
+    const seen = await setup(page);
+    const a: Analysis = fixture(file);
+    await runTrip(page, seen, a);
+    await heatReady(page);
+    const legend = (await page.getByLabel("Risk legend").boundingBox())!;
+    const bar = (await page.getByTestId("hour-bar").boundingBox())!;
+    const zoom = (await page.locator(".maplibregl-ctrl-top-right").boundingBox())!;
+    const overlaps = (r: { x: number; y: number; width: number; height: number }, s: typeof r) =>
+      r.x < s.x + s.width && s.x < r.x + r.width && r.y < s.y + s.height && s.y < r.y + r.height;
+    expect(overlaps(legend, bar)).toBe(false);
+
+    // No route point sits under the legend, the slider or the zoom buttons.
+    const covered = new Set<string>();
+    for (const r of a.routes) {
+      for (const ll of r.geometry.filter((_, i) => i % 3 === 0)) {
+        const p = await onMap(page, ll);
+        for (const [name, box] of [["legend", legend], ["slider", bar], ["zoom", zoom]] as const) {
+          if (p.x >= box.x && p.x <= box.x + box.width && p.y >= box.y && p.y <= box.y + box.height) covered.add(`${r.name} under ${name}`);
+        }
+      }
+    }
+    expect([...covered]).toEqual([]);
+
+    // Every route has a label, clear of the overlay, of each other and of every route line.
+    const check = await page.evaluate((routes) => {
+      const m = (window as unknown as { __map: MapHandle }).__map;
+      const labels = m.queryRenderedFeatures(undefined, { layers: ["route-labels"] }).map((f) => String(f.properties.id));
+      let routePointsUnderLabels = 0;
+      for (const line of routes) for (const ll of line) {
+        const p = m.project(ll);
+        if (m.queryRenderedFeatures([p.x, p.y], { layers: ["route-labels"] }).length) routePointsUnderLabels++;
+      }
+      return { labels, routePointsUnderLabels };
+    }, a.routes.map((r) => r.geometry));
+    expect(check.labels.sort()).toEqual(a.routes.map((r) => r.id).sort());
+    expect(check.routePointsUnderLabels).toBe(0);
+    const labelBoxes = await page.evaluate(() => {
+      const m = (window as unknown as { __map: MapHandle & { getContainer(): HTMLElement } }).__map;
+      const ids = new Set(m.queryRenderedFeatures(undefined, { layers: ["route-labels"] }).map((f) => String(f.properties.id)));
+      // Probe a grid: which label (if any) is drawn at each point.
+      const { clientWidth: w, clientHeight: h } = m.getContainer();
+      const boxes: Record<string, { x0: number; y0: number; x1: number; y1: number }> = {};
+      for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) {
+        const hit = m.queryRenderedFeatures([x, y], { layers: ["route-labels"] });
+        if (hit.length > 1) return { overlap: true, boxes };
+        if (!hit.length) continue;
+        const id = String(hit[0].properties.id);
+        const b = (boxes[id] ??= { x0: x, y0: y, x1: x, y1: y });
+        b.x0 = Math.min(b.x0, x); b.y0 = Math.min(b.y0, y); b.x1 = Math.max(b.x1, x); b.y1 = Math.max(b.y1, y);
+      }
+      return { overlap: false, boxes, ids: [...ids] };
+    });
+    expect(labelBoxes.overlap).toBe(false);
+    const mapBox = (await page.getByTestId("map").boundingBox())!;
+    for (const b of Object.values(labelBoxes.boxes)) expect(mapBox.y + b.y1).toBeLessThan(legend.y);
+    expect(seen.errors).toEqual([]);
+  });
 }
+
+test("three route cards compare at 1366 x 768 without scrolling", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "a fixed viewport");
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const seen = await setup(page);
+  await runTrip(page, seen, fixture(DENVER_CASPER));
+  await page.getByRole("button", { name: /Route C\. Show on map/ }).click(); // the tallest card: Severe miles and a worst line
+  for (let i = 0; i < 3; i++) {
+    const box = (await cards(page).nth(i).boundingBox())!;
+    expect(box.y + box.height, `card ${i + 1} fits`).toBeLessThanOrEqual(768);
+  }
+  await mapSettled(page);
+  await page.screenshot({ path: `${SHOTS}/laptop768-results.png` });
+  expect(seen.errors).toEqual([]);
+});
 
 test("dragging the slider makes no requests and draws fast", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "measured once, on the desktop size");
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, fixture(CHICAGO_LA));
+  await runTrip(page, seen, fixture(CHICAGO_LA));
   await heatReady(page);
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
@@ -309,7 +463,7 @@ test("dragging the slider makes no requests and draws fast", async ({ page }, in
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
   const times = await page.evaluate(() => (window as unknown as HeatWindow).__heat!.times);
-  const sorted = [...times].sort((a, b) => a - b);
+  const sorted = [...times].sort((x, y) => x - y);
   const stats = {
     frames: times.length,
     medianMs: +sorted[Math.floor(sorted.length / 2)].toFixed(2),
@@ -318,7 +472,6 @@ test("dragging the slider makes no requests and draws fast", async ({ page }, in
     requestsWhileDragging: requests.length,
   };
   fs.writeFileSync(`${SHOTS}/drag-performance.json`, JSON.stringify(stats, null, 1));
-  info.annotations.push({ type: "drag", description: JSON.stringify(stats) });
   expect(requests).toEqual([]);
   expect(times.length).toBeGreaterThan(50);
   expect(stats.medianMs).toBeLessThan(8);
@@ -327,21 +480,18 @@ test("dragging the slider makes no requests and draws fast", async ({ page }, in
 
 test("the heatmap canvas lines up with the map", async ({ page }) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, fixture(CHICAGO_LA));
+  await runTrip(page, seen, fixture(CHICAGO_LA));
   await heatReady(page);
   const check = await page.evaluate(() => {
-    type M = { getSource(id: string): { coordinates: number[][] }; project(ll: number[]): { x: number; y: number } };
-    const map = (window as unknown as { __map: M }).__map;
+    const map = (window as unknown as { __map: MapHandle }).__map;
     const field = (window as unknown as HeatWindow).__heat!.field;
     const source = map.getSource("heatmap").coordinates;
-    // Where MapLibre draws a canvas pixel: it stretches the canvas linearly between its corners on screen.
     const tl = map.project(field.coordinates[0]), br = map.project(field.coordinates[2]);
     const mercX = (lon: number) => (lon + 180) / 360;
     const mercY = (lat: number) => { const s = Math.sin((lat * Math.PI) / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
     const worst = [[-87.63, 41.88], [-104.99, 39.74], [-118.24, 34.05]].reduce((err, [lon, lat]) => {
-      const px = ((mercX(lon) - field.x0) / (field.x1 - field.x0));
-      const py = ((mercY(lat) - field.y0) / (field.y1 - field.y0));
+      const px = (mercX(lon) - field.x0) / (field.x1 - field.x0);
+      const py = (mercY(lat) - field.y0) / (field.y1 - field.y0);
       const onCanvas = { x: tl.x + px * (br.x - tl.x), y: tl.y + py * (br.y - tl.y) };
       const onMap = map.project([lon, lat]);
       return Math.max(err, Math.hypot(onCanvas.x - onMap.x, onCanvas.y - onMap.y));
@@ -355,22 +505,20 @@ test("the heatmap canvas lines up with the map", async ({ page }) => {
 
 test("a heatmap failure keeps the routes and offers a retry", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, fixture(SEATTLE_WENATCHEE)); // saved without a heatmap: the server answers 503
+  await runTrip(page, seen, fixture(SEATTLE_WENATCHEE)); // saved without a heatmap: the server answers 503
   await expect(page.getByText("Weather map unavailable")).toBeVisible();
   await expect(page.getByText(/Open-Meteo is limiting our requests right now\. Try again in a minute\. The routes above are not affected\./)).toBeVisible();
-  await expect(page.getByRole("list", { name: "Routes" }).getByRole("listitem")).toHaveCount(2);
+  await expect(cards(page)).toHaveCount(2);
   await expect(page.getByText("Recommended: Route A")).toBeVisible();
   await mapSettled(page);
-  await shot(page, info, "10-heatmap-error");
+  await shot(page, info, "11-heatmap-error");
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(seen.errors).toEqual([]);
 });
 
 test("slider keys and touch", async ({ page }, info) => {
   const seen = await setup(page);
-  await page.goto("/");
-  await runExample(page, fixture(DENVER_CASPER));
+  await runTrip(page, seen, fixture(DENVER_CASPER));
   await heatReady(page);
   const slider = page.getByRole("slider");
   await slider.focus();

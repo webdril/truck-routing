@@ -10,6 +10,7 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:4173", trace: "off" },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
+    { name: "laptop", use: { viewport: { width: 1366, height: 650 } } },
     { name: "phone", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } },
   ],
   webServer: {
