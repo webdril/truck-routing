@@ -273,6 +273,15 @@ Milestone 0 is **closed** (2026-12-07). Every [VERIFY] item is answered. Short t
 - Browser tests (`frontend/e2e`, Playwright) answer every API call from saved real analyze responses and use no provider quota. Run them in `mcr.microsoft.com/playwright:v1.65.2-noble` with `--network host` (WSL lacks Chromium's system libraries). Only the `e2e` build mode exposes the map to tests; the production bundle does not contain it.
 - `spikes/corridor_weather.py` scans about 65 corridor points for 4 days in one Open-Meteo request to find real risky trips for demos.
 
+## Milestone 5 decisions (2026-12-08)
+
+- `POST /api/trips/heatmap {analysisId}`: a grid over the band 40 miles either side of the routes, at the finest spacing (from 8 miles) that keeps new grid points at or under 200, plus checkpoint cells already cached by the analysis (thinned to half the spacing, never fetched again). Hours 0 to 48 from departure, matched the same way as checkpoints. Values are integers: wind in hundredths of a mph, rain and snow in thousandths of an inch. The result is cached with the analysis; an expired analysis answers 410 `analysis_expired`.
+- The heatmap shows combined risk for the trip's load only; the Wind/Rain/Snow layer choices and playback were cut, as the brief allows.
+- Within each level the colour moves from pale to the legend colour (Low also gets more opaque), so a calm trip still shows a moving field; opacity rises with the level so Severe reads red over the pale base map.
+- The browser's risk code (`frontend/src/heat/risk.ts`) uses the effective thresholds the server sends. `shared/risk_thresholds.json` holds them for every load in `risk_cases.json`; the Python suite checks that file against `effective_thresholds`, and `npm test` runs the TypeScript cases against both files.
+- Other routes are coloured by risk too, thinner and fainter. Each route has a map label (letter, time, "Recommended"), placed away from other routes and other labels.
+- Drawing cost on Chicago to Los Angeles (Playwright, software WebGL): median 0.9 ms per frame, worst 4.3 to 5.2 ms over 240 frames; dragging makes no network requests.
+
 ## Milestones (about 16 hours)
 
 | # | Work | Hours | Done when |
