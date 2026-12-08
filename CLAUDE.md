@@ -289,6 +289,13 @@ Milestone 0 is **closed** (2026-12-07). Every [VERIFY] item is answered. Short t
 - Route cards show Moderate, High, Severe and No Travel miles (to 0.1, as ranked) and average risk on the 0 to 4 scale, so the reason can be checked on the cards. Only the selected card adds the worst checkpoint and notices. Three cards fit at 1366 x 650 and 1366 x 768.
 - Route labels are placed in screen space by `frontend/src/labels.ts`: on screen, above the legend and slider, clear of each other and of every route line. MapLibre's own collision handling hid labels instead of moving them. The browser tests check all three sizes (1440 x 900, 1366 x 650, 390 x 844) for overlay, route and label overlap.
 
+## Milestone 6 decisions (2026-12-08)
+
+- Recommendation reason: when the recommended route is slower (to the displayed minute) than the fastest route, it is compared with the fastest on the first separating criterion ("Lower risk than the fastest route (A): average 0.27 against 0.54, for 16 more minutes."), or the fastest route's No Travel miles are named if it is blocked. Otherwise it is compared with the runner-up as before. The ranking itself is unchanged.
+- Heatmap: `POST /api/trips/heatmap` returns only the regular lat/lon lattice (with its origin and steps). The browser interpolates each pixel bilinearly from its cell's four corners (exact at grid points, no overshoot) and fades the band by distance from the routes. This replaced inverse-distance weighting, which drew round blobs and a scalloped edge.
+- Every log line passes through `config.log_filters.RedactSecrets`, which removes the HERE key and any `apiKey=` value, including from tracebacks; Django's own loggers are routed through it.
+- Example trips are a row of buttons above the form on the first screen; they fill the form with tomorrow 08:00 at the origin and run.
+
 ## Milestones (about 16 hours)
 
 | # | Work | Hours | Done when |
