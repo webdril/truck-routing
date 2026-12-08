@@ -5,4 +5,6 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: { proxy: { "/api": "http://127.0.0.1:8000" } },
+  // The map chunk is MapLibre GL itself (about 275 KB gzipped), already loaded lazily.
+  build: { chunkSizeWarningLimit: 1100 },
 });

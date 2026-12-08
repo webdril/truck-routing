@@ -7,6 +7,8 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "build:e2e": "vite build --mode e2e --outDir dist-e2e",
+    "e2e": "playwright test",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,10 +16,12 @@
     "@emotion/styled": "11.14.1",
     "@mui/material": "9.6.0",
     "@tanstack/react-query": "5.108.6",
+    "maplibre-gl": "5.24.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
