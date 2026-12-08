@@ -137,15 +137,94 @@ const cards = (page: Page) => page.getByRole("list", { name: "Routes" }).getByRo
 
 // ---------------------------------------------------------------- form and results
 
-test("empty state offers examples and shows no internal labels", async ({ page }, info) => {
+test("first screen: example trips are visible, look clickable and respond to hover and keyboard", async ({ page }, info) => {
   const seen = await setup(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Weather-Aware Truck Routing" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Chicago → Indianapolis/ })).toBeVisible();
   await expect(page.getByText(/HERE key|version/i)).toHaveCount(0);
+  await expect(page.getByText("Departs tomorrow at 08:00 local time and runs immediately.")).toBeVisible();
+  const buttons = page.getByRole("button", { name: /^Run example trip:/ });
+  await expect(buttons).toHaveCount(3);
+  const viewport = page.viewportSize()!;
+  for (const b of await buttons.all()) {
+    const box = (await b.boundingBox())!;
+    expect(box.y + box.height, "visible without scrolling").toBeLessThanOrEqual(viewport.height);
+  }
+  // Above the form.
+  expect((await buttons.first().boundingBox())!.y).toBeLessThan((await page.getByLabel("Origin", { exact: true }).boundingBox())!.y);
   await mapSettled(page);
   await shot(page, info, "01-empty");
+  const first = buttons.first();
+  const before = await first.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await first.hover();
+  await expect.poll(() => first.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(before);
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const focused = page.locator(":focus");
+  await expect(focused).toHaveAttribute("aria-label", /^Run example trip:/);
+  await expect.poll(() => focused.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
   expect(seen.errors).toEqual([]);
+});
+
+test("every failure has a clear message", async ({ page }) => {
+  const errors: string[] = [];
+  const a = fixture(DENVER_CASPER);
+  /** Fresh routes for each step; console errors are collected across all of them. */
+  async function fresh() {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    const st = await setup(page);
+    st.errors = errors;
+    return st;
+  }
+  // Server answers, worded exactly as the API sends them (checked in backend/tests/api).
+  const cases: [string, number, Record<string, string>, (p: Page) => Promise<void>][] = [
+    ["same place", 400, { code: "invalid_input", message: "Origin and destination are the same place.", field: "destination" },
+      async (p) => expect(p.locator("#destination-helper-text")).toHaveText("Origin and destination are the same place.")],
+    ["beyond the forecast", 400, { code: "departure_beyond_forecast", message: "Weather forecasts reach 16 days ahead. Choose a departure no later than Mon Dec 21, 23:00 MST.", field: "departure" },
+      async (p) => expect(p.locator("#departure-helper-text")).toContainText("Weather forecasts reach 16 days ahead.")],
+    ["no road route", 422, { code: "no_route", message: "No truck route was found between these places. Check that both can be reached by road." },
+      async (p) => expect(p.getByRole("alert")).toContainText("No truck route was found between these places. Check that both can be reached by road.")],
+    ["HERE failing", 502, { code: "here_unavailable", message: "HERE did not respond. Try again shortly." },
+      async (p) => expect(p.getByRole("alert")).toContainText("HERE did not respond. Try again shortly.")],
+    ["Open-Meteo failing", 503, HEATMAP_DOWN,
+      async (p) => expect(p.getByRole("alert")).toContainText("Open-Meteo is limiting our requests right now.")],
+    ["rate limit", 429, { code: "rate_limited", message: "Too many requests. Try again in 42 seconds." },
+      async (p) => expect(p.getByRole("alert")).toContainText("Too many requests. Try again in 42 seconds.")],
+  ];
+  for (const [name, status, body, check] of cases) {
+    await test.step(name, async () => {
+      await runTrip(page, await fresh(), a, body, status);
+      await check(page);
+    });
+  }
+
+  await test.step("past departure and weight, checked in the form", async () => {
+    const seen = await fresh();
+    await page.clock.setFixedTime(new Date(Date.parse(a.departure.utc) + 3 * 3_600_000)); // the saved departure is now past
+    await page.goto("/");
+    seen.places = [{ id: "d", label: a.origin.label, lat: a.origin.lat, lon: a.origin.lon, timeZone: a.departure.timeZone }];
+    await page.getByLabel("Origin", { exact: true }).fill("Denv");
+    await page.getByRole("option", { name: a.origin.label }).click();
+    await page.getByLabel("Departure").fill(a.departure.local.slice(0, 16));
+    for (const [load, message] of [["0", "Cargo weight must be above 0 lb."], ["90000", "Cargo weight can be at most 80,000 lb."]]) {
+      await page.getByLabel("Cargo weight").fill(load);
+      await page.getByRole("button", { name: "Analyze routes" }).click();
+      await expect(page.locator("#loadLb-helper-text")).toHaveText(message);
+      await expect(page.locator("#departure-helper-text")).toHaveText("Departure is in the past. Choose a time from now on.");
+    }
+  });
+
+  await test.step("expired analysis when the heatmap loads", async () => {
+    const seen = await fresh();
+    await page.route("**/api/trips/heatmap", (r) => r.fulfill({ status: 410, json: { code: "analysis_expired", message: "This analysis has expired. Run it again.", field: "analysisId" } }));
+    const requests = await runTrip(page, seen, a);
+    await expect(page.getByText("This analysis has expired. Run it again.")).toBeVisible();
+    await expect(page.getByText("Recommended: Route B")).toBeVisible(); // the routes stay
+    await page.getByRole("button", { name: "Run again" }).click();
+    await expect.poll(() => requests.length).toBe(2);
+  });
+  expect(errors).toEqual([]);
 });
 
 test("form shows field errors and the origin's time zone", async ({ page }, info) => {
@@ -218,10 +297,19 @@ test("results, route selection on the map and checkpoint popup", async ({ page }
 
   await expect(cards(page)).toHaveCount(3);
   await expect(cards(page).first()).toContainText("Recommended");
-  // The reason is checkable on the cards: B 0.27 and A 0.36 average risk.
-  await expect(page.getByText("Average risk 0.27, against 0.36 on Route A. Adds 19 minutes.")).toBeVisible();
+  // B is slower than the fastest route (A), so the reason compares the two; the numbers are on the cards.
+  await expect(page.getByText("Lower risk than the fastest route (A): average 0.27 against 0.36, for 19 more minutes.")).toBeVisible();
   await expect(cards(page).nth(0)).toContainText("0.27");
   await expect(cards(page).nth(1)).toContainText("0.36");
+  // Every risk level name is shown in full, and all three cards fit on a 1366 x 650 laptop.
+  for (const name of await page.getByTestId("level-name").all()) {
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= el.closest("[role=listitem]")!.getBoundingClientRect().right)).toBe(true);
+  }
+  await expect(page.getByTestId("level-name").filter({ hasText: /^No Travel$/ })).toHaveCount(3);
+  if (info.project.name === "laptop") {
+    const last = (await cards(page).nth(2).boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(650);
+  }
   await mapSettled(page);
   await shot(page, info, "04-results");
 
