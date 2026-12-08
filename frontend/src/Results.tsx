@@ -1,22 +1,9 @@
 import { Alert, AlertTitle, Box, Button, Chip, LinearProgress, Link, Paper, Skeleton, Stack, Typography } from "@mui/material";
-import type { ReactNode } from "react";
 import type { Analysis, LevelKey, Route } from "./api";
 import { clock, duration, levelMiles, miles, shortDayClock } from "./format";
 import { LEVEL } from "./risk";
 
 const num = { fontVariantNumeric: "tabular-nums" } as const;
-
-export function EmptyState({ examples }: { examples: ReactNode }) {
-  return (
-    <Box>
-      <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Try an example trip</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Fills the form with a departure tomorrow at 08:00 local time and runs the analysis.
-      </Typography>
-      {examples}
-    </Box>
-  );
-}
 
 export function LoadingState() {
   return (
@@ -147,18 +134,18 @@ function RouteCard({ route, selected, onSelect }: { route: Route; selected: bool
           {miles(route.distanceMiles)} mi · arrives {shortDayClock(route.arrival)}
         </Typography>
 
-        <RiskStrip route={route} />
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}><RiskStrip route={route} /></Box>
+          <Typography sx={{ ...num, fontSize: 12, color: "text.secondary", whiteSpace: "nowrap" }}>
+            Avg risk <Box component="span" sx={{ fontWeight: 700, fontSize: 14, color: "text.primary" }}>{route.averageRisk.toFixed(2)}</Box> / 4
+          </Typography>
+        </Box>
 
-        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr) 1.1fr", columnGap: 0.75, mt: 0.75 }}>
+        {/* Four equal columns across the card, so every level name fits in full. */}
+        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", columnGap: 0.5, mt: 0.5 }}>
           {SHOWN_LEVELS.map((k) => (
             <LevelMiles key={k} level={k} value={route.milesByLevel[k]} />
           ))}
-          <Box sx={{ minWidth: 0, borderLeft: 1, borderColor: "divider", pl: 0.75 }}>
-            <Typography sx={{ ...num, fontWeight: 700, fontSize: 14, lineHeight: 1.3 }}>{route.averageRisk.toFixed(2)}</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap component="div" sx={{ fontSize: 11, lineHeight: 1.2 }}>
-              Avg risk /4
-            </Typography>
-          </Box>
         </Box>
 
         {selected && (
@@ -199,7 +186,7 @@ function LevelMiles({ level, value }: { level: LevelKey; value: number }) {
       </Typography>
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.4 }}>
         <Box sx={{ width: 7, height: 7, borderRadius: "2px", bgcolor: meta.color, flexShrink: 0, opacity: value ? 1 : 0.35 }} />
-        <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 11, lineHeight: 1.2 }}>{meta.label}</Typography>
+        <Typography variant="caption" color="text.secondary" data-testid="level-name" sx={{ fontSize: 11, lineHeight: 1.2, whiteSpace: "nowrap" }}>{meta.label}</Typography>
       </Box>
     </Box>
   );

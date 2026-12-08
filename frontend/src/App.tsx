@@ -1,12 +1,13 @@
 import { lazy, Suspense, useRef, useState } from "react";
-import { Box, Button, Divider, Paper, Stack, Typography } from "@mui/material";
+import { Box, Button, Divider, Paper, Typography } from "@mui/material";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, analyzeTrip, fetchHeatmap, type Analysis, type AnalyzeRequest, type HeatmapData, type Place } from "./api";
 import { cityOf, pounds, tomorrowAt, zoneAbbreviation } from "./format";
 import { HourChannel } from "./heat/hour.ts";
 import HeatmapBar from "./HeatmapBar";
 import Legend from "./Legend";
-import { EmptyState, ErrorState, LoadingState, Results } from "./Results";
+import Examples from "./Examples";
+import { ErrorState, LoadingState, Results } from "./Results";
 import TripForm, { EMPTY_FORM, validate, type FieldErrors, type FieldName, type FormValues } from "./TripForm";
 
 const place = (id: string, label: string, lat: number, lon: number, timeZone: string): Place => ({ id, label, lat, lon, timeZone });
@@ -14,12 +15,12 @@ const CHICAGO = place("example-chicago", "Chicago, IL, United States", 41.8781, 
 
 // Departures are computed when clicked, so they are always tomorrow at 08:00 at the origin.
 const EXAMPLES = [
-  { name: "Chicago → Indianapolis", detail: "185 mi, short haul", origin: CHICAGO,
+  { name: "Chicago → Indianapolis", short: "Chicago–Indy", detail: "185 mi, short haul", origin: CHICAGO,
     destination: place("example-indianapolis", "Indianapolis, IN, United States", 39.7684, -86.1581, "America/Indiana/Indianapolis") },
-  { name: "Salt Lake City → Denver", detail: "I-80 Wyoming wind corridor",
+  { name: "Salt Lake City → Denver", short: "SLC–Denver", detail: "I-80 Wyoming wind",
     origin: place("example-slc", "Salt Lake City, UT, United States", 40.7608, -111.891, "America/Denver"),
     destination: place("example-denver", "Denver, CO, United States", 39.7392, -104.9903, "America/Denver") },
-  { name: "Chicago → Los Angeles", detail: "2,000 mi, cross-country", origin: CHICAGO,
+  { name: "Chicago → Los Angeles", short: "Chicago–LA", detail: "2,000 mi, long haul", origin: CHICAGO,
     destination: place("example-la", "Los Angeles, CA, United States", 34.0522, -118.2437, "America/Los_Angeles") },
 ];
 
@@ -83,23 +84,10 @@ export default function App() {
     staleTime: Infinity,
   });
 
-  const examples = (
-    <Stack spacing={1}>
-      {EXAMPLES.map((ex) => (
-        <Button
-          key={ex.name}
-          variant="outlined"
-          color="inherit"
-          onClick={() => runExample(ex)}
-          disabled={analysis.isPending}
-          sx={{ justifyContent: "space-between", textTransform: "none", borderColor: "divider", py: 1, px: 1.5 }}
-        >
-          <Box component="span" sx={{ fontWeight: 600 }}>{ex.name}</Box>
-          <Box component="span" sx={{ color: "text.secondary", fontSize: 13 }}>{ex.detail}</Box>
-        </Button>
-      ))}
-    </Stack>
+  const examples = (title?: string) => (
+    <Examples examples={EXAMPLES} onRun={runExample} disabled={analysis.isPending} title={title} />
   );
+  const showBelowForm = analysis.isPending || !!data || (analysis.isError && !fieldError);
 
   return (
     <Box sx={{ height: "100dvh", display: "flex", flexDirection: { xs: "column", md: "row" }, overflow: "hidden" }}>
@@ -134,6 +122,9 @@ export default function App() {
 
           {!formOpen && <TripSummary values={values} />}
 
+          {/* On the first screen the examples come before the form, so they are seen without scrolling. */}
+          {formOpen && !data && !analysis.isPending && <Box sx={{ mb: 2.5 }}>{examples()}</Box>}
+
           {formOpen && data && (
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
               <Typography variant="subtitle2">Edit trip</Typography>
@@ -155,7 +146,7 @@ export default function App() {
             onSubmit={() => run(values)}
           />}
 
-          {formOpen && <Divider sx={{ my: 3 }} />}
+          {formOpen && showBelowForm && <Divider sx={{ my: 3 }} />}
 
           <Box aria-live="polite">
             {analysis.isPending && <LoadingState />}
@@ -163,13 +154,7 @@ export default function App() {
               <ErrorState message={analysis.error.message} onRetry={() => analysis.variables && analysis.mutate(analysis.variables)} />
             )}
             {data && <Results analysis={data} selectedId={selectedId} onSelect={setSelectedId} />}
-            {(analysis.isIdle || (analysis.isError && fieldError)) && <EmptyState examples={examples} />}
-            {data && (
-              <Box sx={{ mt: 3 }}>
-                <Typography variant="subtitle2" sx={{ mb: 1 }}>Other example trips</Typography>
-                {examples}
-              </Box>
-            )}
+            {data && <Box sx={{ mt: 3 }}>{examples("Other example trips")}</Box>}
           </Box>
         </Box>
       </Box>
@@ -197,7 +182,9 @@ export default function App() {
               hours={heat.data?.hours ?? 48}
               status={heat.isError ? "error" : heat.data ? "ready" : "loading"}
               error={heat.error?.message}
-              onRetry={() => heat.refetch()}
+              // An expired analysis cannot get a heatmap; run the analysis again instead.
+              expired={heat.error?.code === "analysis_expired"}
+              onRetry={() => (heat.error?.code === "analysis_expired" ? analysis.variables && analysis.mutate(analysis.variables) : heat.refetch())}
             />
           )}
         </Box>

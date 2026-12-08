@@ -9,6 +9,7 @@ type Props = {
   hours: number;
   status: "loading" | "error" | "ready";
   error?: string;
+  expired?: boolean;
   onRetry: () => void;
 };
 
@@ -35,7 +36,7 @@ const SHORT_NOTE = "Shading: weather at this hour. Routes: at the truck's arriva
  * The hour slider along the map's bottom edge. Its own state drives only its label; the map
  * hears about changes through `channel` and redraws on the next animation frame.
  */
-export default function HeatmapBar({ channel, departure, hours, status, error, onRetry }: Props) {
+export default function HeatmapBar({ channel, departure, hours, status, error, expired, onRetry }: Props) {
   const [hour, setHour] = useState(0);
 
   useEffect(() => {
@@ -77,9 +78,9 @@ export default function HeatmapBar({ channel, departure, hours, status, error, o
       {status === "error" ? (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, pt: 0.25 }} role="alert">
           <Typography variant="body2" color="text.secondary" sx={{ flex: 1, lineHeight: 1.35 }}>
-            {error} The routes above are not affected.
+            {expired ? `${error} The routes shown are from the expired analysis.` : `${error} The routes above are not affected.`}
           </Typography>
-          <Button size="small" variant="outlined" onClick={onRetry}>Retry</Button>
+          <Button size="small" variant="outlined" onClick={onRetry}>{expired ? "Run again" : "Retry"}</Button>
         </Box>
       ) : (
         <Box sx={{ px: 1 }}>
