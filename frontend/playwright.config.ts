@@ -7,7 +7,8 @@ export default defineConfig({
   outputDir: "test-results/output",
   timeout: 45_000,
   workers: 2,
-  use: { baseURL: "http://127.0.0.1:4173", trace: "off" },
+  // Headless Chromium hides scrollbars unless told not to; draw them, as desktop browsers do.
+  use: { baseURL: "http://127.0.0.1:4173", trace: "off", launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
     { name: "laptop", use: { viewport: { width: 1366, height: 650 } } },

@@ -234,7 +234,7 @@ function TripSummary({ values, onEdit }: { values: FormValues; onEdit: () => voi
       <Typography component="div" title={full} aria-label={full} data-testid="trip-summary" sx={{ flex: 1, minWidth: 0, fontVariantNumeric: "tabular-nums", overflow: "hidden" }}>
         <Box component="span" sx={{ ...line, fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>{route}</Box>
         {/* Read as one line by tests and copy-paste: "Denver → Casper · Dec 10, …". */}
-        <Box component="span" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}> · </Box>
+        <Box component="span" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)" }}> · </Box>
         <Box component="span" sx={{ ...line, fontSize: 12.5, color: "text.secondary", lineHeight: 1.35 }}>{detail}</Box>
       </Typography>
       <Button size="small" variant="outlined" onClick={onEdit} sx={{ flexShrink: 0 }}>Edit trip</Button>

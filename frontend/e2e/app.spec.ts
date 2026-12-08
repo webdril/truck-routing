@@ -217,6 +217,91 @@ test("example buttons match: names on one line, equal heights", async ({ page })
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.5);
 });
 
+/** Each example name, as drawn: its text's own box, the button's box and the button's side padding. */
+async function exampleNameFit(page: Page) {
+  return page.getByTestId("example-name").evaluateAll((els) => els.map((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const text = range.getBoundingClientRect();
+    const button = el.closest("button")!.getBoundingClientRect();
+    const icon = el.previousElementSibling!.getBoundingClientRect();
+    return {
+      name: el.textContent,
+      left: Math.round((icon.left - button.left) * 10) / 10,
+      right: Math.round((button.right - text.right) * 10) / 10,
+      oneLine: text.height < 20 && el.scrollWidth <= el.clientWidth + 0.5,
+      height: button.height,
+    };
+  }));
+}
+
+test("example names fit their buttons with padding on both sides, on the first screen and beside the panel's scrollbar", async ({ page }, info) => {
+  const seen = await setup(page);
+  await runTrip(page, seen, fixture(DENVER_CASPER));
+  await expect(page.getByText("Recommended: Route B")).toBeVisible();
+  const examples = page.getByRole("region", { name: "Other example trips" });
+  await examples.scrollIntoViewIfNeeded();
+  if (info.project.name !== "phone") {
+    // The results panel scrolls, and its scrollbar takes width from the buttons.
+    const scrollbar = await examples.evaluate((el) => {
+      let p = el.parentElement;
+      while (p && !(p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY === "auto")) p = p.parentElement;
+      return p ? p.offsetWidth - p.clientWidth : 0;
+    });
+    expect(scrollbar, "the panel's scrollbar is showing").toBeGreaterThan(0);
+  }
+  for (const where of ["results", "first screen"]) {
+    if (where === "first screen") await page.goto("/");
+    const fit = await exampleNameFit(page);
+    expect(fit).toHaveLength(3);
+    for (const f of fit) {
+      expect(f.oneLine, `${where}: ${f.name} on one line`).toBe(true);
+      expect(f.left, `${where}: ${f.name} left padding`).toBeGreaterThanOrEqual(5);
+      expect(f.right, `${where}: ${f.name} right padding`).toBeGreaterThanOrEqual(5);
+    }
+    const heights = fit.map((f) => f.height);
+    expect(Math.max(...heights) - Math.min(...heights), `${where}: equal heights`).toBeLessThan(0.5);
+  }
+  expect(seen.errors).toEqual([]);
+});
+
+test("the page itself never scrolls: first screen, loading, results, edit form and error", async ({ page }) => {
+  const seen = await setup(page);
+  const overflow = () => page.evaluate(() => {
+    const e = document.scrollingElement!;
+    return { x: e.scrollWidth - e.clientWidth, y: e.scrollHeight - e.clientHeight };
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Run example trip:/ }).first()).toBeVisible();
+  expect(await overflow(), "first screen").toEqual({ x: 0, y: 0 });
+
+  let release = () => {};
+  let fail = false;
+  await page.route("**/api/trips/analyze", async (r) => {
+    if (fail) return r.fulfill({ status: 503, json: HEATMAP_DOWN });
+    await new Promise<void>((done) => (release = done));
+    await r.fulfill({ json: fixture(CHICAGO_LA) });
+  });
+  await page.getByRole("button", { name: /Chicago → Los Angeles/ }).click();
+  await expect(page.getByText("Finding truck routes and checking the weather…")).toBeVisible();
+  expect(await overflow(), "loading").toEqual({ x: 0, y: 0 });
+
+  release();
+  await expect(page.getByText("Recommended: Route A")).toBeVisible();
+  await expect(page.getByRole("slider")).toBeEnabled();
+  expect(await overflow(), "results").toEqual({ x: 0, y: 0 });
+
+  await page.getByRole("button", { name: "Edit trip" }).click();
+  await expect(page.getByRole("button", { name: "Back to results" })).toBeVisible();
+  expect(await overflow(), "edit form").toEqual({ x: 0, y: 0 });
+
+  fail = true;
+  await page.getByRole("button", { name: "Analyze routes" }).click();
+  await expect(page.getByText("Analysis failed")).toBeVisible();
+  expect(await overflow(), "error").toEqual({ x: 0, y: 0 });
+  expect(seen.errors).toEqual([]);
+});
+
 test("every failure has a clear message", async ({ page }) => {
   const errors: string[] = [];
   const a = fixture(DENVER_CASPER);

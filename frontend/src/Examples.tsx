@@ -15,7 +15,9 @@ export default function Examples<T extends Example>({ examples, onRun, disabled,
       <Typography variant="caption" color="text.secondary" component="p" sx={{ m: 0, mt: 0.25, mb: 1, px: 0.5 }}>
         Departs tomorrow at 08:00 local time and runs immediately.
       </Typography>
-      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 0.75 }}>
+      {/* Equal columns, but none narrower than its one-line name plus padding: when a scrollbar
+          takes width, the longest name borrows from the shorter ones instead of overflowing. */}
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(min-content, 1fr))", gap: 0.75 }}>
         {examples.map((ex) => (
           <ButtonBase
             key={ex.name}
