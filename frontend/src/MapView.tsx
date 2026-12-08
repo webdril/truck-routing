@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import maplibregl, { type CanvasSource, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Analysis, Checkpoint, Route } from "./api";
-import { bounds, labelPoints, riskSegments } from "./geo";
+import { bounds, riskSegments } from "./geo";
+import { placeLabels, type Box, type Pt, type Side } from "./labels.ts";
 import { dayClock, duration, miles } from "./format";
 import { buildField, drawFrame, makeLut, type Field, type HeatmapData, type Scratch } from "./heat/field.ts";
 import type { HourChannel } from "./heat/hour.ts";
@@ -35,11 +36,11 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const heatRef = useRef<Heat | null>(null);
-  const latest = useRef({ analysis, onSelect });
+  const latest = useRef({ analysis, onSelect, selectedId });
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    latest.current = { analysis, onSelect };
+    latest.current = { analysis, onSelect, selectedId };
   });
 
   // Create the map once. Data changes go through setData below; the map is never rebuilt.
@@ -72,6 +73,11 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
     map.on("load", () => {
       addLayers(map);
       setReady(true);
+    });
+    // Labels are placed for what is on screen, so move them when the view changes.
+    map.on("moveend", () => {
+      const { analysis: a } = latest.current;
+      if (map.getSource("route-labels")) updateLabels(map, a?.routes ?? [], latest.current.selectedId, a?.recommendation.routeId);
     });
     // MapLibre opens the compact attribution at first; start it closed so it does not cover the map.
     map.once("idle", () => {
@@ -140,17 +146,7 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
         geometry: { type: "LineString", coordinates: s.coords },
       })),
     )));
-    const anchors = labelPoints(routes);
-    source(map, "route-labels").setData(collection(routes.map((r, i) => ({
-      type: "Feature",
-      properties: {
-        id: r.id,
-        selected: r.id === selectedId,
-        recommended: r.id === recommended,
-        text: `${r.id} · ${duration(r.durationSeconds)}${r.id === recommended ? "\nRecommended" : ""}`,
-      },
-      geometry: { type: "Point", coordinates: anchors[i] },
-    }))));
+    updateLabels(map, routes, selectedId, recommended);
     source(map, "checkpoints").setData(collection(selected
       ? selected.checkpoints.map((cp): Feature => ({
           type: "Feature",
@@ -171,9 +167,10 @@ export default function MapView({ analysis, selectedId, onSelect, heatmap, hour 
       return;
     }
     const small = map.getContainer().clientWidth < 600;
-    // The bottom padding keeps routes clear of the legend and the hour slider.
+    // Keep routes clear of the legend and hour slider (measured), the zoom buttons and the labels.
+    const bottom = map.getContainer().clientHeight - overlayTop(map) + (small ? 16 : 28);
     map.fitBounds(bounds(routes), {
-      padding: small ? { top: 36, bottom: 128, left: 24, right: 48 } : { top: 60, bottom: 190, left: 70, right: 70 },
+      padding: small ? { top: 40, bottom, left: 28, right: 52 } : { top: 60, bottom, left: 80, right: 80 },
       duration: 700,
       maxZoom: 10,
     });
@@ -232,6 +229,93 @@ function drawHeat(map: maplibregl.Map, heat: Heat, hour: number) {
     map.once("render", () => src.pause());
   }
   if (IS_E2E) (window as unknown as { __heat?: { times: number[] } }).__heat?.times.push(performance.now() - started);
+}
+
+/** Top of the legend and slider overlay, in map pixels (the map's height if there is none). */
+function overlayTop(map: maplibregl.Map) {
+  const box = map.getContainer().getBoundingClientRect();
+  const overlay = map.getContainer().parentElement?.querySelector("[data-map-overlay]");
+  return overlay ? overlay.getBoundingClientRect().top - box.top : box.height;
+}
+
+const LABEL_FONT_PX = 12;
+const LABEL_LINE_PX = 14;
+const LABEL_PAD: [number, number] = [2, 6]; // icon-text-fit padding: vertical, horizontal
+const LABEL_GAP = 7; // must match labels.ts
+// MapLibre's drawn label reaches this much beyond the padded text box (measured in the browser tests).
+const LABEL_EXTRA: [number, number] = [4, 2];
+let measurer: CanvasRenderingContext2D | null = null;
+
+function textWidth(text: string) {
+  measurer ??= document.createElement("canvas").getContext("2d");
+  measurer!.font = `bold ${LABEL_FONT_PX}px "Noto Sans", "Helvetica Neue", Arial, sans-serif`;
+  return measurer!.measureText(text).width * 1.06; // a little spare: the map's font is drawn from glyphs
+}
+
+/** text-offset (ems) that puts the padded label box where labels.ts placed it. */
+function offsetFor(side: Side): [number, number] {
+  const pv = LABEL_PAD[0] + LABEL_EXTRA[0], ph = LABEL_PAD[1] + LABEL_EXTRA[1], g = LABEL_GAP, d = LABEL_GAP * 0.7;
+  const em = (x: number, y: number): [number, number] => [x / LABEL_FONT_PX, y / LABEL_FONT_PX];
+  switch (side) {
+    case "bottom": return em(0, -(g + pv));
+    case "top": return em(0, g + pv);
+    case "left": return em(g + ph, 0);
+    case "right": return em(-(g + ph), 0);
+    case "bottom-left": return em(d + ph, -(d + pv));
+    case "bottom-right": return em(-(d + ph), -(d + pv));
+    case "top-left": return em(d + ph, d + pv);
+    case "top-right": return em(-(d + ph), d + pv);
+  }
+}
+
+/** Places route labels for the current view: on screen, above the slider, clear of routes and each other. */
+function updateLabels(map: maplibregl.Map, routes: Route[], selectedId: string | null, recommended: string | null | undefined) {
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  const area = { left: 8, top: 8, right: w - 8, bottom: Math.min(h, overlayTop(map)) - 8 };
+  // Keep clear of the attribution button (top left) and the zoom buttons (top right).
+  const controls: Box[] = [{ x: 0, y: 0, w: 44, h: 44 }, { x: w - 52, y: 0, w: 52, h: 84 }];
+  const order = [...routes].sort((a, b) => rank(a) - rank(b));
+  function rank(r: Route) {
+    return r.id === selectedId ? 0 : r.id === recommended ? 1 : 2;
+  }
+  const project = (ll: [number, number]): Pt => {
+    const p = map.project(ll);
+    return { x: p.x, y: p.y };
+  };
+  const lines = order.map((r) => {
+    const step = Math.max(1, Math.floor(r.geometry.length / 600));
+    return r.geometry.filter((_, i) => i % step === 0 || i === r.geometry.length - 1).map(project);
+  });
+  const texts = order.map((r) => [`${r.id} · ${duration(r.durationSeconds)}`, ...(r.id === recommended ? ["Recommended"] : [])]);
+  const inArea = (p: Pt) => p.x > area.left && p.x < area.right && p.y > area.top && p.y < area.bottom;
+  const labels = order.map((r, i) => {
+    const total = r.vertexMiles[r.vertexMiles.length - 1];
+    const step = Math.max(1, Math.floor(r.geometry.length / 80));
+    const middle = r.geometry.filter((_, j) => j % step === 0 && r.vertexMiles[j] >= 0.15 * total && r.vertexMiles[j] <= 0.85 * total).map(project).filter(inArea);
+    const candidates = middle.length ? middle : lines[i].filter(inArea);
+    return {
+      id: r.id,
+      w: Math.max(...texts[i].map(textWidth)) + 2 * (LABEL_PAD[1] + LABEL_EXTRA[1]),
+      h: texts[i].length * LABEL_LINE_PX + 2 * (LABEL_PAD[0] + LABEL_EXTRA[0]),
+      candidates,
+    };
+  });
+  const placed = placeLabels(labels, lines, area, controls);
+  source(map, "route-labels").setData(collection(placed.map((p) => {
+    const r = order.find((x) => x.id === p.id)!;
+    const anchor = map.unproject([p.anchor.x, p.anchor.y]);
+    return {
+      type: "Feature",
+      properties: {
+        id: r.id,
+        recommended: r.id === recommended,
+        text: texts[order.indexOf(r)].join("\n"),
+        side: p.side,
+        offset: offsetFor(p.side),
+      },
+      geometry: { type: "Point", coordinates: [anchor.lng, anchor.lat] },
+    };
+  })));
 }
 
 function collection(features: Feature[]): GeoJSONFeatureCollection {
@@ -298,16 +382,16 @@ function addLayers(map: maplibregl.Map) {
     layout: {
       "text-field": ["get", "text"],
       "text-font": ["Noto Sans Bold"],
-      "text-size": ["interpolate", ["linear"], ["zoom"], 3, 11, 8, 12],
-      "text-line-height": 1.15,
+      "text-size": LABEL_FONT_PX,
+      "text-line-height": LABEL_LINE_PX / LABEL_FONT_PX,
       "icon-image": ["case", ["get", "recommended"], "pill-recommended", "pill"],
       "icon-text-fit": "both",
-      "icon-text-fit-padding": [2, 6, 2, 6],
-      // Try several sides of the anchor, so labels move rather than overlap.
-      "text-variable-anchor": ["bottom", "top", "left", "right", "bottom-left", "bottom-right", "top-left", "top-right"],
-      "text-radial-offset": 1.1,
-      "text-padding": 6,
-      "symbol-sort-key": ["case", ["get", "selected"], 0, ["get", "recommended"], 1, 2],
+      "icon-text-fit-padding": [LABEL_PAD[0], LABEL_PAD[1], LABEL_PAD[0], LABEL_PAD[1]],
+      // updateLabels has already chosen a side clear of routes and other labels.
+      "text-anchor": ["get", "side"],
+      "text-offset": ["get", "offset"],
+      "text-allow-overlap": true,
+      "icon-allow-overlap": true,
     },
     paint: { "text-color": ["case", ["get", "recommended"], "#ffffff", "#1b2430"] },
   });

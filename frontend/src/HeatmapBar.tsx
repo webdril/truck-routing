@@ -63,7 +63,7 @@ export default function HeatmapBar({ channel, departure, hours, status, error, o
   };
 
   return (
-    <Paper elevation={3} sx={{ px: { xs: 1.25, sm: 2 }, pt: { xs: 0.75, sm: 1 }, pb: { xs: 0.5, sm: 0.75 }, bgcolor: "rgba(255,255,255,0.97)", pointerEvents: "auto" }}>
+    <Paper elevation={3} data-testid="hour-bar" sx={{ px: { xs: 1.25, sm: 2 }, pt: { xs: 0.75, sm: 1 }, pb: { xs: 0.5, sm: 0.75 }, bgcolor: "rgba(255,255,255,0.97)", pointerEvents: "auto" }}>
       <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1 }}>
         {status === "error" ? (
           <Typography variant="body2" sx={{ fontWeight: 700 }}>Weather map unavailable</Typography>
