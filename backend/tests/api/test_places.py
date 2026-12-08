@@ -6,6 +6,7 @@ def test_places_returns_suggestions(net):
     assert res.status_code == 200
     first = res.json()["results"][0]
     assert first["label"] == "Chicago, IL, United States" and {"id", "lat", "lon"} <= set(first)
+    assert first["timeZone"] == "America/Chicago"
 
 
 def test_places_are_cached(net):

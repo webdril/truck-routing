@@ -95,7 +95,9 @@ def suggest_places(query, geocoder=None):
     found = cache.get(key)
     if found is None:
         geocoder = geocoder or HereGeocoding(settings.HERE_API_KEY, shared_client())
-        found = [{"id": p.id, "label": p.label, "lat": p.lat, "lon": p.lon} for p in geocoder.suggest(query)]
+        # The time zone lets the form show the origin's zone beside the departure field.
+        found = [{"id": p.id, "label": p.label, "lat": p.lat, "lon": p.lon, "timeZone": zone_at(p.lat, p.lon)}
+                 for p in geocoder.suggest(query)]
         cache.set(key, found, PLACES_SECONDS)
     return found
 
