@@ -35,7 +35,7 @@ export function validate(v: FormValues, now = new Date()): FieldErrors {
   if (!v.destination) errors.destination = "Choose a destination from the suggestions.";
   if (!v.departure) errors.departure = "Choose a departure date and time.";
   else if (v.origin?.timeZone && v.departure < nowInZone(v.origin.timeZone, new Date(now.getTime() - 15 * 60_000)))
-    errors.departure = "Departure is in the past.";
+    errors.departure = "Departure is in the past. Choose a time from now on.";
   const load = Number(v.loadLb);
   if (v.loadLb.trim() === "" || !Number.isFinite(load)) errors.loadLb = "Enter the cargo weight in pounds.";
   else if (load <= 0) errors.loadLb = "Cargo weight must be above 0 lb.";

@@ -19,7 +19,11 @@ class AnalyzeSerializer(serializers.Serializer):
     origin = PlaceSerializer()
     destination = PlaceSerializer()
     departure = serializers.CharField(help_text="Local time at the origin, YYYY-MM-DDTHH:MM, no offset")
-    loadLb = serializers.FloatField(max_value=MAX_LOAD_LB)
+    loadLb = serializers.FloatField(max_value=MAX_LOAD_LB, error_messages={
+        "max_value": f"Cargo weight can be at most {MAX_LOAD_LB:,} lb.",
+        "invalid": "Enter the cargo weight in pounds.",
+        "required": "Enter the cargo weight in pounds.",
+    })
     intervalMiles = serializers.ChoiceField(choices=INTERVALS, default=25)
 
     def validate_departure(self, value):

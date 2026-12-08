@@ -68,7 +68,7 @@ class HereRouting:
         if not routes:
             codes = [n.get("code") for n in body.get("notices", [])]
             log.info("HERE returned no routes: %s", codes)
-            raise ProviderError("no_route", "No truck route was found between these places.", 422)
+            raise ProviderError("no_route", "No truck route was found between these places. Check that both can be reached by road.", 422)
         return routes
 
 

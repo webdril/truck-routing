@@ -168,3 +168,23 @@ def test_departure_plus_duration_shown_equals_arrival_shown(net):
             seconds_seen.add(exact % 60)
             assert (datetime.fromisoformat(cp["eta"]["local"]) - dep_local).total_seconds() / 60 == (exact / 60 + 0.5) // 1
     assert len(seconds_seen) > 10  # the ETAs really have seconds, so rounding was exercised
+
+
+@pytest.mark.parametrize("change,field,message", [
+    ({"destination": {**CHICAGO, "lat": 41.8785}}, "destination", "Origin and destination are the same place."),
+    ({"departure": "2020-01-01T08:00"}, "departure", "Departure is in the past. Choose a time from now on."),
+    ({"departure": "2030-01-01T08:00"}, "departure", "Weather forecasts reach 16 days ahead. Choose a departure no later than"),
+    ({"loadLb": 0}, "loadLb", "Cargo weight must be above 0 lb."),
+    ({"loadLb": 90_000}, "loadLb", "Cargo weight can be at most 80,000 lb."),
+    ({"loadLb": "heavy"}, "loadLb", "Enter the cargo weight in pounds."),
+])
+def test_input_messages_are_plain(net, change, field, message):
+    body = post(payload(**change)).json()
+    assert body["field"] == field and body["message"].startswith(message)
+
+
+def test_no_road_route_message(net):
+    net.here.alternatives = {"routes": [], "notices": [{"code": "noRouteFound"}]}
+    res = post(payload())
+    assert res.status_code == 422
+    assert res.json() == {"code": "no_route", "message": "No truck route was found between these places. Check that both can be reached by road."}
