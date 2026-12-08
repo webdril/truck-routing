@@ -167,6 +167,56 @@ test("first screen: example trips are visible, look clickable and respond to hov
   expect(seen.errors).toEqual([]);
 });
 
+test("Analyze routes stays in view on desktop without covering fields; usable on a phone with the keyboard open", async ({ page }, info) => {
+  const seen = await setup(page);
+  if (info.project.name === "desktop") await page.setViewportSize({ width: 1366, height: 600 });
+  await page.goto("/");
+  const viewport = page.viewportSize()!;
+  const button = page.getByRole("button", { name: "Analyze routes" });
+  await expect(button).toHaveCount(1); // only one is shown at each size
+
+  if (info.project.name === "phone") {
+    // The on-screen keyboard leaves about 480 px; the focused field and the button must still be reachable.
+    await page.setViewportSize({ width: 390, height: 480 });
+    const weight = page.getByLabel("Cargo weight");
+    await weight.focus();
+    await weight.scrollIntoViewIfNeeded();
+    const w = (await weight.boundingBox())!;
+    expect(w.y >= 0 && w.y + w.height <= 480).toBe(true);
+    await button.scrollIntoViewIfNeeded();
+    const b = (await button.boundingBox())!;
+    expect(b.y >= 0 && b.y + b.height <= 480).toBe(true);
+  } else {
+    const box = (await button.boundingBox())!;
+    expect(box.y + box.height, "visible without scrolling").toBeLessThanOrEqual(viewport.height);
+    await button.click(); // empty form: every field shows an error
+    await expect(page.getByText("Enter the cargo weight in pounds.")).toBeVisible();
+    const footerTop = (await button.boundingBox())!.y - 12;
+    const parts = page.locator("#origin, #destination, #departure, #loadLb, [id$='-helper-text'], [aria-labelledby='interval-label']");
+    expect(await parts.count()).toBeGreaterThan(6);
+    for (const part of await parts.all()) {
+      await part.scrollIntoViewIfNeeded();
+      const r = (await part.boundingBox())!;
+      expect(r.y + r.height, "a field or message can always be scrolled clear of the button").toBeLessThanOrEqual(footerTop);
+    }
+    expect((await button.boundingBox())!.y + 1).toBeGreaterThan(footerTop); // the button itself did not move
+  }
+  expect(seen.errors).toEqual([]);
+});
+
+test("example buttons match: names on one line, equal heights", async ({ page }) => {
+  await setup(page);
+  await page.goto("/");
+  const names = page.getByTestId("example-name");
+  await expect(names).toHaveCount(3);
+  for (const n of await names.all()) {
+    expect(await n.evaluate((el) => el.scrollWidth <= el.clientWidth + 0.5 && el.getBoundingClientRect().height < 20)).toBe(true);
+    expect(await n.evaluate((el) => el.getBoundingClientRect().right <= el.closest("button")!.getBoundingClientRect().right)).toBe(true);
+  }
+  const heights = await Promise.all((await page.getByRole("button", { name: /^Run example trip:/ }).all()).map(async (b) => (await b.boundingBox())!.height));
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.5);
+});
+
 test("every failure has a clear message", async ({ page }) => {
   const errors: string[] = [];
   const a = fixture(DENVER_CASPER);

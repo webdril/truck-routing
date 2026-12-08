@@ -10,6 +10,8 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Typography,
+  type SxProps,
+  type Theme,
 } from "@mui/material";
 import { fetchPlaces, type Place } from "./api";
 import { nowInZone, pounds, zoneAbbreviation } from "./format";
@@ -58,7 +60,7 @@ export default function TripForm({ values, errors, busy, onChange, onSubmit }: P
     ?? (load > PERMIT_LOAD && load <= MAX_LOAD ? "Over 45,000 lb: this trip may need an overweight permit." : "Cargo only, up to 80,000 lb.");
 
   return (
-    <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); onSubmit(); }} aria-label="Trip details">
+    <Box component="form" id={FORM_ID} noValidate onSubmit={(e) => { e.preventDefault(); onSubmit(); }} aria-label="Trip details">
       <Stack spacing={2}>
         <PlaceField id="origin" label="Origin" value={values.origin} error={errors.origin} onChange={(origin) => onChange({ origin })} />
         <PlaceField
@@ -124,17 +126,30 @@ export default function TripForm({ values, errors, busy, onChange, onSubmit }: P
             </Typography>
           )}
         </Box>
-        <Button
-          type="submit"
-          variant="contained"
-          size="large"
-          disabled={busy}
-          startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined}
-        >
-          {busy ? "Analyzing…" : "Analyze routes"}
-        </Button>
+        {/* On desktop the panel footer holds this button instead, always in view. */}
+        <SubmitButton busy={busy} sx={{ display: { xs: "inline-flex", md: "none" } }} />
       </Stack>
     </Box>
+  );
+}
+
+export const FORM_ID = "trip-form";
+
+/** Submits the trip form from inside it (phones) or from the panel footer (desktop). */
+export function SubmitButton({ busy, sx }: { busy: boolean; sx?: SxProps<Theme> }) {
+  return (
+    <Button
+      type="submit"
+      form={FORM_ID}
+      variant="contained"
+      size="large"
+      fullWidth
+      disabled={busy}
+      startIcon={busy ? <CircularProgress size={18} color="inherit" /> : undefined}
+      sx={sx}
+    >
+      {busy ? "Analyzing…" : "Analyze routes"}
+    </Button>
   );
 }
 

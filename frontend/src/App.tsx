@@ -8,7 +8,7 @@ import HeatmapBar from "./HeatmapBar";
 import Legend from "./Legend";
 import Examples from "./Examples";
 import { ErrorState, LoadingState, Results } from "./Results";
-import TripForm, { EMPTY_FORM, validate, type FieldErrors, type FieldName, type FormValues } from "./TripForm";
+import TripForm, { EMPTY_FORM, SubmitButton, validate, type FieldErrors, type FieldName, type FormValues } from "./TripForm";
 
 const place = (id: string, label: string, lat: number, lon: number, timeZone: string): Place => ({ id, label, lat, lon, timeZone });
 const CHICAGO = place("example-chicago", "Chicago, IL, United States", 41.8781, -87.6298, "America/Chicago");
@@ -93,18 +93,19 @@ export default function App() {
     <Box sx={{ height: "100dvh", display: "flex", flexDirection: { xs: "column", md: "row" }, overflow: "hidden" }}>
       <Box
         component="aside"
-        ref={panelRef}
         sx={{
           order: { xs: 2, md: 1 },
           flex: { xs: "1 1 auto", md: "0 0 400px" },
           minHeight: 0,
-          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
           bgcolor: "background.paper",
           borderRight: { md: 1 },
           borderTop: { xs: 1, md: 0 },
           borderColor: { xs: "divider", md: "divider" },
         }}
       >
+        <Box ref={panelRef} sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
         <Box sx={{ px: 2.5, pt: { xs: 1.5, md: formOpen ? 3 : 2 }, pb: 3 }}>
           <Box component="header" sx={{ mb: formOpen ? 2.5 : 1 }}>
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
@@ -157,6 +158,14 @@ export default function App() {
             {data && <Box sx={{ mt: 3 }}>{examples("Other example trips")}</Box>}
           </Box>
         </Box>
+        </Box>
+        {/* Desktop: the submit button sits below the scrolling area, so it is always in view and
+            never covers a field. Phones keep it inside the form, clear of the on-screen keyboard. */}
+        {formOpen && (
+          <Box sx={{ display: { xs: "none", md: "block" }, flexShrink: 0, px: 2.5, py: 1.5, borderTop: 1, borderColor: "divider", bgcolor: "background.paper" }}>
+            <SubmitButton busy={analysis.isPending} />
+          </Box>
+        )}
       </Box>
 
       <Box
